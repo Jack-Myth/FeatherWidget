@@ -1,0 +1,71 @@
+import math;
+import ui from "../fw/ui.fe";
+import core from "../fw/core.fe";
+
+def Check(ok: bool, message: string): void {
+    if (!ok) { throw Error(message); }
+}
+
+class Row extend core.Widget {
+    var Draws: number = 0;
+    override def Render(ctx: core.UiContext): void { this.Draws += 1; }
+}
+
+def main() {
+    var app = ui.CreateApp();
+    var rows = ui.VStack();
+    for (var i = 0; i < 100; i += 1) { rows.Add(Row().Height(10)); }
+    var scroll = ui.ScrollView(rows);
+    var win = app.AddWindow(ui.Window("Scroll verification", 200, 100, scroll));
+    var ctx = win.Context;
+    var first = rows.ChildList()[0] as Row;
+    var far = rows.ChildList()[99] as Row;
+    var scales = [1.25, 1.5, 2];
+    for (var i = 0; i < scales.Length; i += 1) {
+        var scale = scales[i];
+        ctx.DisplayScale = scale;
+        ctx.RequestLayout();
+        scroll.ScrollY = 0;
+        app.RenderDirtyWindows();
+        Check(first.Bounds.Height == math.Round(10 * scale), "scaled row");
+        var expected = math.Ceil(scroll.Bounds.Height / (10 * scale));
+        Check(rows.VisibleChildren().Length == expected && far.Draws == 0, "offscreen draw");
+        Check(scroll.HitTest(1, 1) == first, "first hit");
+    }
+    var before = first.Draws;
+    scroll.ScrollToBottom();
+    ctx.RequestLayout();
+    app.RenderDirtyWindows();
+    Check(first.Draws == before && far.Draws == 1, "scrolled draw");
+    Check(scroll.HitTest(1, scroll.Bounds.Bottom() - 1) == far, "scrolled hit");
+    ctx.SetHovered(first);
+    ctx.SetHovered(far);
+    Check(!ctx.NeedsRedraw && ctx.Hovered == far, "static hover");
+    var check = ui.Checkbox("hover");
+    ctx.SetHovered(check);
+    Check(ctx.NeedsRedraw, "hover enter");
+    ctx.NeedsRedraw = false;
+    ctx.SetHovered(first);
+    Check(ctx.NeedsRedraw, "hover leave");
+    var button = ui.Button("A", @(): void {});
+    var input = ui.TextInput("abc");
+    var content = ui.VStack([button, check, input]);
+    win.SetContent(content);
+    app.RenderDirtyWindows();
+    var oldWidth = button.DesiredSize.Width;
+    button.SetText("a much longer caption");
+    input.CaretByte = 1;
+    input.ComposingText = "拼";
+    ctx.RequestLayout();
+    app.RenderDirtyWindows();
+    Check(button.DesiredSize.Width > oldWidth, "caption change invalidates measurement");
+    var size = ctx.Font.MeasureText(button.TextValue, ctx.Theme.FontSize * ctx.DisplayScale);
+    Check(button.DesiredSize.Width == math.Ceil(size.Width) + ctx.Px(button.PadX) * 2, "physical font size");
+    ctx.DisplayScale = 1.25;
+    ctx.RequestLayout();
+    app.RenderDirtyWindows();
+    size = ctx.Font.MeasureText(button.TextValue, ctx.Theme.FontSize * ctx.DisplayScale);
+    Check(button.DesiredSize.Width == math.Ceil(size.Width) + ctx.Px(button.PadX) * 2, "scale change invalidates measurement");
+    win.Close();
+    app.Run();
+}

@@ -1,0 +1,40 @@
+import core from "../fw/core.fe";
+import controls from "../fw/controls.fe";
+import ui from "../fw/ui.fe";
+
+class CountedButton extend controls.Button {
+    var Draws: number = 0;
+
+    def CountedButton(title: string) { super(title, @(): void {}); }
+
+    override def Render(ctx: core.UiContext): void {
+        this.Draws += 1;
+        super.Render(ctx);
+    }
+}
+
+def main() {
+    var app = ui.CreateApp();
+    var content = ui.VStack();
+    for (var i = 0; i < 6; i += 1) {
+        content.Add(ui.HStack([ui.Label("Row"), ui.Label("1"), ui.Slider(0, 1, 1)]));
+    }
+    var read = CountedButton("Read");
+    var write = CountedButton("Export");
+    write.Enabled(false);
+    content.Add(ui.Button("Choose", @(): void {}));
+    content.Add(ui.Spacer());
+    content.Add(ui.HStack([read, ui.Spacer(), write]));
+    content.Add(ui.ProgressBar());
+    var win = app.AddWindow(ui.Window("Nested button row", 430, 380, content));
+    app.RenderDirtyWindows();
+    if (win.HitTest(read.Bounds.X + 1, read.Bounds.Y + 1) != read ||
+        win.HitTest(write.Bounds.X + 1, write.Bounds.Y + 1) != write) {
+        throw Error("Expected both buttons to be hit in the bottom row");
+    }
+    if (read.Draws != 1 || write.Draws != 1) {
+        throw Error("Expected both buttons to render once on the first frame");
+    }
+    win.Close();
+    app.Run();
+}

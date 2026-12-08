@@ -187,6 +187,7 @@ def main() {
             ]),
             ui.Slider(0, 100, 80).OnChange(@[mainWin, state](v: number): void {
                 var pct = math.Round(v);
+                if (pct == state.Quality) { return; }
                 state.Quality = pct;
                 state.QualityLabel.SetText("压缩质量: " + (pct as string) + "%");
                 state.Progress.SetValue(pct / 100);

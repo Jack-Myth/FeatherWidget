@@ -68,7 +68,7 @@ export class UiWindow extend core.Widget {
     def SetContent(content: core.Widget): UiWindow {
         this.Content = content;
         if (this.Context != null) {
-            this.Context.Hovered = null;
+            this.Context.SetHovered(null);
             this.Context.SetFocus(null);
             this.Context.SetCapture(null);
             this.Context.RequestLayout();
@@ -176,7 +176,7 @@ export class UiWindow extend core.Widget {
         }
         if (node is layout.Container) {
             var c = node as layout.Container;
-            var children = c.ChildList();
+            var children = c.VisibleChildren();
             var i = children.Length - 1;
             while (i >= 0) {
                 if (this.RouteWheelRecursive(children[i], ev)) {
@@ -199,28 +199,19 @@ export class UiWindow extend core.Widget {
                 var me = this.ToMouseInfo(ev as window.MouseEvent);
                 this.Context.MouseX = me.X;
                 this.Context.MouseY = me.Y;
-                if (this.Context.Captured != null) {
-                    this.Context.Captured.OnMouseMove(this.Context, me);
-                } else {
-                    var hit = this.HitTest(me.X, me.Y);
-                    if (hit != this.Context.Hovered) {
-                        this.Context.Hovered = hit;
-                        if (hit != null) {
-                            this.Context.SetCursor(hit.CursorShape);
-                        } else {
-                            this.Context.SetCursor(window.Window.Cursor.Default);
-                        }
-                        this.Context.RequestRedraw();
-                    }
-                    if (hit != null) {
-                        hit.OnMouseMove(this.Context, me);
-                    }
-                }
+                var hit = this.HitTest(me.X, me.Y);
+                this.Context.SetHovered(hit);
+                var target = this.Context.Captured;
+                if (target == null) { target = hit; }
+                if (target != null) { target.OnMouseMove(this.Context, me); }
+            case window.WindowEvent.Kind.MouseLeave:
+                this.Context.SetHovered(null);
             case window.WindowEvent.Kind.MouseDown:
                 var md = this.ToMouseInfo(ev as window.MouseEvent);
                 this.Context.MouseX = md.X;
                 this.Context.MouseY = md.Y;
                 var hit = this.HitTest(md.X, md.Y);
+                this.Context.SetHovered(hit);
                 if (hit != null) {
                     if (!hit.OnMouseDown(this.Context, md) && !hit.Focusable) {
                         this.Context.SetFocus(null);
@@ -286,6 +277,8 @@ export class UiWindow extend core.Widget {
         this.Minimized = metrics.Minimized;
         if (this.Minimized || metrics.WindowWidth <= 0 || metrics.WindowHeight <= 0 ||
             metrics.PixelWidth <= 0 || metrics.PixelHeight <= 0) { return; }
+        this.Context.DisplayScale = metrics.DisplayScale;
+        if (this.Context.DisplayScale <= 0) { this.Context.DisplayScale = 1; }
         this.InitWidth = metrics.WindowWidth;
         this.InitHeight = metrics.WindowHeight;
         this.Context.PixelsPerWindowX = metrics.PixelWidth / metrics.WindowWidth;
@@ -432,7 +425,7 @@ export class App {
             var w = list[i];
             if (w.Context != null) {
                 w.Context.Theme = theme;
-                w.Context.RequestRedraw();
+                w.Context.RequestLayout();
             }
         }
     }
@@ -519,7 +512,7 @@ export class App {
             window.WaitEvents(timeout);
             for (var i = 0; i < list.Length; i += 1) {
                 var w = list[i];
-                while (w.IsOpen()) {
+                for (var count = 0; count < 64 && w.IsOpen(); count += 1) {
                     var ev = w.OsWindow.PollEvent();
                     if (ev == null) { break; }
                     w.RouteEvent(ev);

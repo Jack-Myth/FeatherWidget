@@ -10,6 +10,24 @@ export enum ImageScale {
     Stretch
 }
 
+class TextMeasurement {
+    private var font: render.Font = null;
+    private var text: string = "";
+    private var size: number = 0;
+    private var metrics: render.TextMetrics = null;
+
+    def Get(ctx: core.UiContext, value: string): render.TextMetrics {
+        var pixels = ctx.Px(ctx.Theme.FontSize);
+        if (this.metrics == null || this.font != ctx.Font || this.size != pixels || this.text != value) {
+            this.metrics = ctx.Font.MeasureText(value, pixels);
+            this.font = ctx.Font;
+            this.size = pixels;
+            this.text = value;
+        }
+        return this.metrics;
+    }
+}
+
 export class ImageView extend core.Widget {
     private var texture: render.Texture = null;
     private var source: core.Rect = null;
@@ -84,8 +102,11 @@ export class ImageView extend core.Widget {
             w = b.Width;
             h = b.Height;
         }
+        w = math.Round(w);
+        h = math.Round(h);
+        if (w <= 0 || h <= 0) { return; }
         ctx.Canvas.PushClip(b.X, b.Y, b.Width, b.Height);
-        ctx.Canvas.DrawTexture(this.texture, b.X + (b.Width - w) * 0.5, b.Y + (b.Height - h) * 0.5,
+        ctx.Canvas.DrawTexture(this.texture, math.Round(b.X + (b.Width - w) * 0.5), math.Round(b.Y + (b.Height - h) * 0.5),
                                w, h, this.tint.WithAlpha(this.tint.A * this.opacity),
                                src.X, src.Y, src.Width, src.Height);
         ctx.Canvas.PopClip();
@@ -125,7 +146,7 @@ export class Label extend core.Widget {
     override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
         var sz = this.SizeValue;
         if (sz <= 0) { sz = ctx.Theme.FontSize; }
-        var m = ctx.Font.MeasureText(this.TextValue, sz);
+        var m = ctx.Font.MeasureText(this.TextValue, ctx.Px(sz));
         return core.Size(math.Ceil(m.Width), math.Ceil(m.Height));
     }
 
@@ -141,7 +162,7 @@ export class Label extend core.Widget {
                 col = ctx.Theme.Text;
             }
         }
-        ctx.Canvas.DrawText(ctx.Font, this.TextValue, this.Bounds.X, this.Bounds.Y, sz, col);
+        ctx.Canvas.DrawText(ctx.Font, this.TextValue, this.Bounds.X, this.Bounds.Y, ctx.Px(sz), col);
     }
 }
 
@@ -154,18 +175,21 @@ export class Divider extend core.Widget {
     }
 
     override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
-        return core.Size(availW, this.Thickness);
+        return core.Size(availW, ctx.StrokeWidth(this.Thickness));
     }
 
     override def Render(ctx: core.UiContext): void {
         if (!this.VisibleValue) { return; }
         var col = this.ColorValue;
         if (col == null) { col = ctx.Theme.Border; }
-        ctx.Canvas.FillRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Thickness, col);
+        ctx.Canvas.FillRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, ctx.StrokeWidth(this.Thickness), col);
     }
 }
 
 export class Button extend core.Widget {
+    private var caption: TextMeasurement = null;
+    override def HasHoverVisual(): bool { return true; }
+
     var TextValue: string = "";
     var PrimaryValue: bool = false;
     private var onClick: dynamic = null;
@@ -175,6 +199,7 @@ export class Button extend core.Widget {
 
     def Button(text: string, onClick: () -> void) {
         super();
+        this.caption = TextMeasurement();
         this.TextValue = text;
         this.onClick = onClick;
         this.CursorShape = window.Window.Cursor.Pointer;
@@ -196,8 +221,8 @@ export class Button extend core.Widget {
     }
 
     override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
-        var m = ctx.Font.MeasureText(this.TextValue, ctx.Theme.FontSize);
-        return core.Size(math.Ceil(m.Width) + this.PadX * 2, math.Ceil(m.Height) + this.PadY * 2);
+        var m = this.caption.Get(ctx, this.TextValue);
+        return core.Size(math.Ceil(m.Width) + ctx.Px(this.PadX) * 2, math.Ceil(m.Height) + ctx.Px(this.PadY) * 2);
     }
 
     override def Render(ctx: core.UiContext): void {
@@ -219,15 +244,15 @@ export class Button extend core.Widget {
             fg = fg.WithAlpha(0.5);
         }
 
-        ctx.Canvas.FillRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, ctx.Theme.Radius, bg);
+        ctx.Canvas.FillRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, ctx.Px(ctx.Theme.Radius), bg);
         if (!this.PrimaryValue) {
-            ctx.Canvas.StrokeRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, ctx.Theme.Radius, ctx.Theme.Border, 1);
+            ctx.Canvas.StrokeRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, ctx.Px(ctx.Theme.Radius), ctx.Theme.Border, ctx.StrokeWidth(1));
         }
 
-        var m = ctx.Font.MeasureText(this.TextValue, ctx.Theme.FontSize);
+        var m = this.caption.Get(ctx, this.TextValue);
         var tx = this.Bounds.X + (this.Bounds.Width - m.Width) * 0.5;
         var ty = this.Bounds.Y + (this.Bounds.Height - m.Height) * 0.5;
-        ctx.Canvas.DrawText(ctx.Font, this.TextValue, tx, ty, ctx.Theme.FontSize, fg);
+        ctx.Canvas.DrawText(ctx.Font, this.TextValue, tx, ty, ctx.Px(ctx.Theme.FontSize), fg);
     }
 
     override def OnCaptureLost(ctx: core.UiContext): void { this.Pressed = false; }
@@ -253,6 +278,9 @@ export class Button extend core.Widget {
 }
 
 export class Checkbox extend core.Widget {
+    private var caption: TextMeasurement = null;
+    override def HasHoverVisual(): bool { return true; }
+
     var TextValue: string = "";
     var Checked: bool = false;
     private var onChange: dynamic = null;
@@ -260,6 +288,7 @@ export class Checkbox extend core.Widget {
 
     def Checkbox(text: string, checked: bool = false) {
         super();
+        this.caption = TextMeasurement();
         this.TextValue = text;
         this.Checked = checked;
         this.CursorShape = window.Window.Cursor.Pointer;
@@ -271,34 +300,35 @@ export class Checkbox extend core.Widget {
     }
 
     override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
-        var m = ctx.Font.MeasureText(this.TextValue, ctx.Theme.FontSize);
-        var h = math.Max(this.BoxSize + 6, math.Ceil(m.Height) + 6);
-        return core.Size(this.BoxSize + 10 + math.Ceil(m.Width), h);
+        var m = this.caption.Get(ctx, this.TextValue);
+        var h = math.Max(ctx.Px(this.BoxSize) + ctx.Px(6), math.Ceil(m.Height) + ctx.Px(6));
+        return core.Size(ctx.Px(this.BoxSize) + ctx.Px(10) + math.Ceil(m.Width), h);
     }
 
     override def Render(ctx: core.UiContext): void {
         if (!this.VisibleValue) { return; }
+        var box = math.Round(ctx.Px(this.BoxSize));
         var bx = this.Bounds.X;
-        var by = this.Bounds.Y + (this.Bounds.Height - this.BoxSize) * 0.5;
+        var by = math.Round(this.Bounds.Y + (this.Bounds.Height - box) * 0.5);
         var hovered = ctx.Hovered == this;
 
         if (this.Checked) {
             var fill = ctx.Theme.Accent;
             if (hovered) { fill = ctx.Theme.AccentHover; }
-            ctx.Canvas.FillRoundedRect(bx, by, this.BoxSize, this.BoxSize, 4, fill);
+            ctx.Canvas.FillRoundedRect(bx, by, box, box, ctx.Px(4), fill);
             // Checkmark drawn with two crisp lines
-            ctx.Canvas.DrawLine(bx + 4, by + 9.5, bx + 7.5, by + 13, ctx.Theme.TextOnAccent, 2);
-            ctx.Canvas.DrawLine(bx + 7.5, by + 13, bx + 14, by + 5.5, ctx.Theme.TextOnAccent, 2);
+            ctx.Canvas.DrawLine(bx + ctx.Px(4), by + ctx.Px(9.5), bx + ctx.Px(7.5), by + ctx.Px(13), ctx.Theme.TextOnAccent, ctx.StrokeWidth(2));
+            ctx.Canvas.DrawLine(bx + ctx.Px(7.5), by + ctx.Px(13), bx + ctx.Px(14), by + ctx.Px(5.5), ctx.Theme.TextOnAccent, ctx.StrokeWidth(2));
         } else {
             var bg = ctx.Theme.Surface;
             if (hovered) { bg = ctx.Theme.SurfaceHover; }
-            ctx.Canvas.FillRoundedRect(bx, by, this.BoxSize, this.BoxSize, 4, bg);
-            ctx.Canvas.StrokeRoundedRect(bx, by, this.BoxSize, this.BoxSize, 4, ctx.Theme.Border, 1.5);
+            ctx.Canvas.FillRoundedRect(bx, by, box, box, ctx.Px(4), bg);
+            ctx.Canvas.StrokeRoundedRect(bx, by, box, box, ctx.Px(4), ctx.Theme.Border, ctx.StrokeWidth(1.5));
         }
 
-        var m = ctx.Font.MeasureText(this.TextValue, ctx.Theme.FontSize);
+        var m = this.caption.Get(ctx, this.TextValue);
         var ty = this.Bounds.Y + (this.Bounds.Height - m.Height) * 0.5;
-        ctx.Canvas.DrawText(ctx.Font, this.TextValue, bx + this.BoxSize + 10, ty, ctx.Theme.FontSize, ctx.Theme.Text);
+        ctx.Canvas.DrawText(ctx.Font, this.TextValue, bx + box + ctx.Px(10), ty, ctx.Px(ctx.Theme.FontSize), ctx.Theme.Text);
     }
 
     override def OnMouseDown(ctx: core.UiContext, ev: core.MouseInfo): bool {
@@ -356,11 +386,11 @@ export class Slider extend core.Widget {
     }
 
     override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
-        return core.Size(math.Max(120, availW), 26);
+        return core.Size(math.Max(ctx.Px(120), availW), ctx.Px(26));
     }
 
     def UpdateFromX(ctx: core.UiContext, mx: number): void {
-        var r = 8;
+        var r = ctx.Px(8);
         var trackX = this.Bounds.X + r;
         var trackW = math.Max(1, this.Bounds.Width - r * 2);
         var t = math.Clamp((mx - trackX) / trackW, 0, 1);
@@ -385,11 +415,11 @@ export class Slider extend core.Widget {
 
     override def Render(ctx: core.UiContext): void {
         if (!this.VisibleValue) { return; }
-        var r = 8;
-        var trackH = 6;
+        var r = ctx.Px(8);
+        var trackH = ctx.StrokeWidth(6);
         var trackX = this.Bounds.X + r;
         var trackW = math.Max(1, this.Bounds.Width - r * 2);
-        var trackY = this.Bounds.Y + (this.Bounds.Height - trackH) * 0.5;
+        var trackY = math.Round(this.Bounds.Y + (this.Bounds.Height - trackH) * 0.5);
         var span = this.MaxValue - this.MinValue;
         var t = 0;
         if (span > 0) { t = math.Clamp((this.CurrentValue - this.MinValue) / span, 0, 1); }
@@ -400,14 +430,14 @@ export class Slider extend core.Widget {
             accent = ctx.Theme.TextMuted.WithAlpha(0.45);
             thumbColor = ctx.Theme.SurfaceHover;
         }
-        ctx.Canvas.FillRoundedRect(trackX, trackY, trackW, trackH, 3, ctx.Theme.Surface);
+        ctx.Canvas.FillRoundedRect(trackX, trackY, trackW, trackH, ctx.Px(3), ctx.Theme.Surface);
         if (t > 0) {
-            ctx.Canvas.FillRoundedRect(trackX, trackY, trackW * t, trackH, 3, accent);
+            ctx.Canvas.FillRoundedRect(trackX, trackY, trackW * t, trackH, ctx.Px(3), accent);
         }
         var cx = trackX + trackW * t;
         var cy = this.Bounds.Y + this.Bounds.Height * 0.5;
         ctx.Canvas.FillCircle(cx, cy, r, thumbColor);
-        ctx.Canvas.StrokeCircle(cx, cy, r, accent, 2);
+        ctx.Canvas.StrokeCircle(cx, cy, r, accent, ctx.StrokeWidth(2));
     }
 
     override def OnCaptureLost(ctx: core.UiContext): void { this.Dragging = false; }
@@ -460,7 +490,7 @@ export class ProgressBar extend core.Widget {
     }
 
     override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
-        return core.Size(math.Max(100, availW), 10);
+        return core.Size(math.Max(ctx.Px(100), availW), ctx.Px(10));
     }
 
     override def Render(ctx: core.UiContext): void {
@@ -486,6 +516,15 @@ export class TextInput extend core.Widget {
     var PlaceholderValue: string = "";
     private var onChange: dynamic = null;
     private var onSubmit: dynamic = null;
+    private var line: TextMeasurement = null;
+    private var prefixMetrics: TextMeasurement = null;
+    private var compositionMetrics: TextMeasurement = null;
+    private var cachedText: string = "";
+    private var cachedComposition: string = "";
+    private var cachedCaret: number = -1;
+    private var prefix: string = "";
+    private var display: string = "";
+
     var CaretByte: number = 0;
     var ComposingText: string = "";
     var PadX: number = 10;
@@ -493,6 +532,9 @@ export class TextInput extend core.Widget {
 
     def TextInput(initial: string = "") {
         super();
+        this.line = TextMeasurement();
+        this.prefixMetrics = TextMeasurement();
+        this.compositionMetrics = TextMeasurement();
         this.TextValue = initial;
         this.CaretByte = initial.Length;
         this.Focusable = true;
@@ -528,21 +570,35 @@ export class TextInput extend core.Widget {
         }
     }
 
+    private def UpdateDisplay(): void {
+        if (this.cachedText == this.TextValue && this.cachedCaret == this.CaretByte &&
+            this.cachedComposition == this.ComposingText) { return; }
+        this.cachedText = this.TextValue;
+        this.cachedCaret = this.CaretByte;
+        this.cachedComposition = this.ComposingText;
+        this.prefix = this.TextValue.Substring(0, this.CaretByte);
+        this.display = this.TextValue;
+        if (this.ComposingText.Length > 0) {
+            this.display = this.prefix + this.ComposingText +
+                this.TextValue.Substring(this.CaretByte, this.TextValue.Length - this.CaretByte);
+        }
+    }
+
     def UpdateImeArea(ctx: core.UiContext): void {
-        var prefix = this.TextValue.Substring(0, this.CaretByte);
-        var pm = ctx.Font.MeasureText(prefix, ctx.Theme.FontSize);
+        this.UpdateDisplay();
+        var pm = this.prefixMetrics.Get(ctx, this.prefix);
         ctx.Window.SetTextInputArea(
-            math.Floor((this.Bounds.X + this.PadX) / ctx.PixelsPerWindowX),
+            math.Floor((this.Bounds.X + ctx.Px(this.PadX)) / ctx.PixelsPerWindowX),
             math.Floor(this.Bounds.Y / ctx.PixelsPerWindowY),
-            math.Max(1, math.Ceil((this.Bounds.Width - this.PadX * 2) / ctx.PixelsPerWindowX)),
+            math.Max(1, math.Ceil((this.Bounds.Width - ctx.Px(this.PadX) * 2) / ctx.PixelsPerWindowX)),
             math.Max(1, math.Ceil(this.Bounds.Height / ctx.PixelsPerWindowY)),
             math.Floor(pm.Width / ctx.PixelsPerWindowX)
         );
     }
 
     override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
-        var m = ctx.Font.MeasureText("Ag", ctx.Theme.FontSize);
-        return core.Size(math.Max(160, availW), math.Ceil(m.Height) + this.PadY * 2);
+        var m = this.line.Get(ctx, "Ag");
+        return core.Size(math.Max(ctx.Px(160), availW), math.Ceil(m.Height) + ctx.Px(this.PadY) * 2);
     }
 
     override def Render(ctx: core.UiContext): void {
@@ -555,41 +611,39 @@ export class TextInput extend core.Widget {
             borderW = 1.5;
         }
 
-        ctx.Canvas.FillRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, ctx.Theme.Radius, ctx.Theme.Surface);
-        ctx.Canvas.StrokeRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, ctx.Theme.Radius, border, borderW);
+        ctx.Canvas.FillRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, ctx.Px(ctx.Theme.Radius), ctx.Theme.Surface);
+        ctx.Canvas.StrokeRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, ctx.Px(ctx.Theme.Radius), border, ctx.StrokeWidth(borderW));
 
-        var innerX = this.Bounds.X + this.PadX;
-        var innerW = math.Max(1, this.Bounds.Width - this.PadX * 2);
-        ctx.Canvas.PushClip(innerX, this.Bounds.Y + 2, innerW, math.Max(1, this.Bounds.Height - 4));
+        var innerX = this.Bounds.X + ctx.Px(this.PadX);
+        var innerW = math.Max(1, this.Bounds.Width - ctx.Px(this.PadX) * 2);
+        ctx.Canvas.PushClip(innerX, this.Bounds.Y + ctx.Px(2), innerW, math.Max(1, this.Bounds.Height - ctx.Px(4)));
 
-        var before = this.TextValue.Substring(0, this.CaretByte);
-        var after = this.TextValue.Substring(this.CaretByte, this.TextValue.Length - this.CaretByte);
-        var display = before + this.ComposingText + after;
-        var lineMetrics = ctx.Font.MeasureText("Ag", ctx.Theme.FontSize);
+        this.UpdateDisplay();
+        var lineMetrics = this.line.Get(ctx, "Ag");
         var ty = this.Bounds.Y + (this.Bounds.Height - lineMetrics.Height) * 0.5;
 
-        if (display.Length == 0 && !focused) {
-            ctx.Canvas.DrawText(ctx.Font, this.PlaceholderValue, innerX, ty, ctx.Theme.FontSize, ctx.Theme.TextMuted);
+        if (this.display.Length == 0 && !focused) {
+            ctx.Canvas.DrawText(ctx.Font, this.PlaceholderValue, innerX, ty, ctx.Px(ctx.Theme.FontSize), ctx.Theme.TextMuted);
         } else {
-            var beforeW = ctx.Font.MeasureText(before, ctx.Theme.FontSize).Width;
+            var beforeW = this.prefixMetrics.Get(ctx, this.prefix).Width;
             var compW = 0;
             if (this.ComposingText.Length > 0) {
-                compW = ctx.Font.MeasureText(this.ComposingText, ctx.Theme.FontSize).Width;
+                compW = this.compositionMetrics.Get(ctx, this.ComposingText).Width;
             }
             var caretX = beforeW + compW;
             var scrollX = 0;
-            if (caretX > innerW - 4) {
-                scrollX = caretX - (innerW - 4);
+            if (caretX > innerW - ctx.Px(4)) {
+                scrollX = caretX - (innerW - ctx.Px(4));
             }
             var drawX = innerX - scrollX;
-            ctx.Canvas.DrawText(ctx.Font, display, drawX, ty, ctx.Theme.FontSize, ctx.Theme.Text);
+            ctx.Canvas.DrawText(ctx.Font, this.display, drawX, ty, ctx.Px(ctx.Theme.FontSize), ctx.Theme.Text);
 
             if (this.ComposingText.Length > 0) {
                 var uy = ty + lineMetrics.Height;
-                ctx.Canvas.DrawLine(drawX + beforeW, uy, drawX + beforeW + compW, uy, ctx.Theme.Accent, 1.5);
+                ctx.Canvas.FillRect(math.Round(drawX + beforeW), math.Round(uy), math.Round(compW), ctx.StrokeWidth(1.5), ctx.Theme.Accent);
             }
             if (focused) {
-                ctx.Canvas.FillRect(drawX + caretX, ty, 1.5, lineMetrics.Height, ctx.Theme.Accent);
+                ctx.Canvas.FillRect(math.Round(drawX + caretX), math.Round(ty), ctx.StrokeWidth(1.5), math.Round(lineMetrics.Height), ctx.Theme.Accent);
             }
         }
         ctx.Canvas.PopClip();

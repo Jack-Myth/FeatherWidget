@@ -35,6 +35,6 @@ feather.exe run examples\demo_tool\main.fe
 
 ## 窗口与坐标
 
-`UiWindow.SetSize(w, h)` 使用 SDL 窗口坐标单位。布局、Canvas、鼠标命中和拖放回调使用渲染目标像素。框架按两轴的实际像素尺寸与窗口尺寸之比转换坐标，IME 候选框使用逆变换。滚轮增量保留 SDL 滚动单位。
+`UiWindow.SetSize(w, h)` 使用 SDL 窗口坐标单位。控件的固定尺寸、边距、间距、边框和字号使用逻辑像素。`UiContext.Px()` 按当前窗口的 `DisplayScale` 换算为渲染目标像素，`Bounds`、Canvas、鼠标命中和拖放回调均使用渲染目标像素。自定义控件若根据 `Hovered` 改变外观，应覆写 `HasHoverVisual()` 并返回 `true`。框架按两轴的实际像素尺寸与窗口尺寸之比转换坐标，IME 候选框使用逆变换。滚轮增量保留 SDL 滚动单位。
 
 `win.ShowMessageBox(title, message, kind)` 使用当前窗口作为父窗，`app.App.ShowMessageBox(title, message, kind)` 提供无父窗版本（`app` 为 `fw/app.fe` 的模块名）。两者的 `kind` 默认为 `"info"`，也接受 `"warning"` 和 `"error"`。

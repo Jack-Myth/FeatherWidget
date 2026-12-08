@@ -37,6 +37,14 @@ export class Rect {
                py >= this.Y && py < this.Y + this.Height;
     }
 
+    def Intersection(other: Rect): Rect {
+        if (other == null) { return this; }
+        var left = math.Max(this.X, other.X);
+        var top = math.Max(this.Y, other.Y);
+        return Rect(left, top, math.Max(0, math.Min(this.Right(), other.Right()) - left),
+                    math.Max(0, math.Min(this.Bottom(), other.Bottom()) - top));
+    }
+
     def Right(): number { return this.X + this.Width; }
     def Bottom(): number { return this.Y + this.Height; }
 }
@@ -190,6 +198,8 @@ export class UiContext {
     var NeedsLayout: bool = true;
     var NeedsRedraw: bool = true;
     var AnimationFrameRequested: bool = false;
+    var DisplayScale: number = 1;
+    var LayoutClip: Rect = null;
     var PixelsPerWindowX: number = 1;
     var PixelsPerWindowY: number = 1;
     var CurrentCursor: window.Window.Cursor = window.Window.Cursor.Default;
@@ -200,6 +210,25 @@ export class UiContext {
         this.Canvas = canvas;
         this.Font = font;
         this.Theme = theme;
+    }
+
+    def Px(logical: number): number { return logical * this.DisplayScale; }
+
+    def StrokeWidth(logical: number): number {
+        if (logical <= 0) { return 0; }
+        return math.Max(1, math.Round(this.Px(logical)));
+    }
+
+    def SetHovered(hit: Widget): void {
+        var old = this.Hovered;
+        if (old == hit) { return; }
+        this.Hovered = hit;
+        var shape = window.Window.Cursor.Default;
+        if (hit != null) { shape = hit.CursorShape; }
+        this.SetCursor(shape);
+        if ((old != null && old.HasHoverVisual()) || (hit != null && hit.HasHoverVisual())) {
+            this.RequestRedraw();
+        }
     }
 
     def RequestRedraw(): void {
@@ -390,21 +419,21 @@ export class Widget {
             this.DesiredSize = Size(0, 0);
             return this.DesiredSize;
         }
-        var innerAvailW = availW - this.MarginValue.Horizontal();
-        var innerAvailH = availH - this.MarginValue.Vertical();
+        var innerAvailW = availW - ctx.Px(this.MarginValue.Horizontal());
+        var innerAvailH = availH - ctx.Px(this.MarginValue.Vertical());
         if (innerAvailW < 0) { innerAvailW = 0; }
         if (innerAvailH < 0) { innerAvailH = 0; }
-        if (this.FixedWidth >= 0) { innerAvailW = this.FixedWidth; }
-        if (this.FixedHeight >= 0) { innerAvailH = this.FixedHeight; }
+        if (this.FixedWidth >= 0) { innerAvailW = ctx.Px(this.FixedWidth); }
+        if (this.FixedHeight >= 0) { innerAvailH = ctx.Px(this.FixedHeight); }
 
         var content = this.MeasureContent(ctx, innerAvailW, innerAvailH);
         var w = content.Width;
-        if (this.FixedWidth >= 0) { w = this.FixedWidth; }
+        if (this.FixedWidth >= 0) { w = ctx.Px(this.FixedWidth); }
         var h = content.Height;
-        if (this.FixedHeight >= 0) { h = this.FixedHeight; }
-        if (w < this.MinWidthValue) { w = this.MinWidthValue; }
-        if (h < this.MinHeightValue) { h = this.MinHeightValue; }
-        this.DesiredSize = Size(w + this.MarginValue.Horizontal(), h + this.MarginValue.Vertical());
+        if (this.FixedHeight >= 0) { h = ctx.Px(this.FixedHeight); }
+        if (w < ctx.Px(this.MinWidthValue)) { w = ctx.Px(this.MinWidthValue); }
+        if (h < ctx.Px(this.MinHeightValue)) { h = ctx.Px(this.MinHeightValue); }
+        this.DesiredSize = Size(w + ctx.Px(this.MarginValue.Horizontal()), h + ctx.Px(this.MarginValue.Vertical()));
         return this.DesiredSize;
     }
 
@@ -413,13 +442,15 @@ export class Widget {
     }
 
     def Arrange(ctx: UiContext, x: number, y: number, w: number, h: number): void {
-        var bx = x + this.MarginValue.Left;
-        var by = y + this.MarginValue.Top;
-        var bw = w - this.MarginValue.Horizontal();
-        var bh = h - this.MarginValue.Vertical();
+        var bx = x + ctx.Px(this.MarginValue.Left);
+        var by = y + ctx.Px(this.MarginValue.Top);
+        var bw = w - ctx.Px(this.MarginValue.Horizontal());
+        var bh = h - ctx.Px(this.MarginValue.Vertical());
         if (bw < 0) { bw = 0; }
         if (bh < 0) { bh = 0; }
-        this.Bounds = Rect(bx, by, bw, bh);
+        var left = math.Round(bx);
+        var top = math.Round(by);
+        this.Bounds = Rect(left, top, math.Round(bx + bw) - left, math.Round(by + bh) - top);
         this.ArrangeChildren(ctx);
     }
 
@@ -433,6 +464,8 @@ export class Widget {
         }
         return this;
     }
+
+    def HasHoverVisual(): bool { return false; }
 
     def OnMouseDown(ctx: UiContext, ev: MouseInfo): bool { return false; }
     def OnMouseUp(ctx: UiContext, ev: MouseInfo): bool { return false; }
