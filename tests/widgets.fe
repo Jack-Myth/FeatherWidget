@@ -1,0 +1,139 @@
+import math;
+import time;
+import window;
+import render;
+import ui from "../fw/ui.fe";
+import appmod from "../fw/app.fe";
+import core from "../fw/core.fe";
+import controls from "../fw/controls.fe";
+
+def Check(ok: bool, message: string): void {
+    if (!ok) { throw Error(message); }
+}
+
+class AnimatedProbe extend controls.ProgressBar {
+    var Frames: number = 0;
+    var Observing: bool = false;
+    var Owner: appmod.UiWindow = null;
+
+    override def Render(ctx: core.UiContext): void {
+        super.Render(ctx);
+        if (!this.Observing) { return; }
+        this.Frames += 1;
+        if (this.Frames == 4) {
+            this.SetIndeterminate(false);
+        } else if (this.Frames == 5) {
+            Check(!ctx.AnimationFrameRequested, "determinate bar requested another frame");
+            this.Owner.SetTitle("Test idle");
+        }
+    }
+}
+
+def WaitForFocus(win: appmod.UiWindow, focused: bool): void {
+    var deadline = time.Monotonic() + 5;
+    while (time.Monotonic() < deadline) {
+        var ev: window.WindowEvent = win.OsWindow.WaitEvent(100);
+        if (ev == null) { continue; }
+        win.RouteEvent(ev);
+        if ((ev.Type == window.WindowEvent.Kind.FocusGained) && focused) { return; }
+        if ((ev.Type == window.WindowEvent.Kind.FocusLost) && !focused) { return; }
+    }
+    throw Error("Window focus event timed out");
+}
+
+def main() {
+    var app = ui.CreateApp();
+    var slider = ui.Slider(-2, 3, 0.61).Step(1);
+    var button = ui.Button("Capture", @(): void { throw Error("unexpected click"); });
+    var image = ui.ImageView();
+    var bar = AnimatedProbe();
+    var win = app.AddWindow(ui.Window("FeatherWidgets verification", 320, 240,
+        ui.VStack([slider, button, image, bar])));
+    bar.Owner = win;
+    var ctx = win.Context;
+    var texture = render.Texture.Create(app.Device, 40, 20);
+    image.SetTexture(texture).Opacity(0.7).Tint(core.Color(1, 0.5, 1, 0.5));
+    app.RenderDirtyWindows();
+    Check(image.DesiredSize.Width == 40 && image.DesiredSize.Height == 20, "texture dimensions");
+    image.SourceRect(core.Rect(30, 1, 20, 4)).ScaleMode(controls.ImageScale.None);
+    app.RenderDirtyWindows();
+    Check(image.DesiredSize.Width == 10 && image.DesiredSize.Height == 4, "source clipping");
+    image.ScaleMode(controls.ImageScale.Stretch);
+    app.RenderDirtyWindows();
+    image.SetTexture(null);
+    Check(ctx.NeedsLayout && ctx.NeedsRedraw, "texture invalidation");
+    texture.Dispose();
+
+    win.SetTitle("Test capture focus");
+    WaitForFocus(win, true);
+    // Exercise the native event path with unequal, fractional pixel densities.
+    win.SetTitle("Test mouse coordinates");
+    var deadline = time.Monotonic() + 5;
+    var mapped = false;
+    while (!mapped && time.Monotonic() < deadline) {
+        var event: window.WindowEvent = win.OsWindow.WaitEvent(100);
+        if (event == null || !(event is window.MouseEvent)) { continue; }
+        var mouse = event as window.MouseEvent;
+        if (mouse.X == 50 && mouse.Y == 5) {
+            ctx.PixelsPerWindowX = 1.5;
+            ctx.PixelsPerWindowY = 2;
+            win.RouteEvent(event);
+            mapped = ctx.MouseX == 75 && ctx.MouseY == 10 && ctx.Hovered == slider;
+        }
+    }
+    Check(mapped, "native mouse coordinates and hit test");
+    win.SyncMetrics(win.OsWindow.GetMetrics());
+    Check(slider.CurrentValue == 1, "integer step");
+    slider.SetRange(-0.05, 0.05).SetStep(0.01);
+    var down = core.MouseInfo(slider.Bounds.Width * 0.5, 4, 0, 0, 1);
+    Check(slider.OnMouseDown(ctx, down) && ctx.Captured == slider, "slider capture");
+    slider.OnMouseMove(ctx, core.MouseInfo(slider.Bounds.Width * 0.613, 4));
+    Check(math.Abs(slider.CurrentValue - 0.01) < 0.000001, "decimal step");
+    slider.Enabled(false);
+    Check(!slider.Dragging && ctx.Captured == null && !slider.OnMouseDown(ctx, down), "disable during drag");
+    slider.Enabled(true);
+    slider.OnMouseDown(ctx, down);
+    slider.SetRange(7, 7);
+    Check(!slider.Dragging && slider.CurrentValue == 7 && !slider.OnMouseDown(ctx, down), "collapsed range");
+    slider.SetRange(0, 10);
+    win.SetTitle("Test slider press");
+    deadline = time.Monotonic() + 5;
+    var releasedOutside = false;
+    while (!releasedOutside && time.Monotonic() < deadline) {
+        var ev: window.WindowEvent = win.OsWindow.WaitEvent(100);
+        if (ev == null) { continue; }
+        win.RouteEvent(ev);
+        if (slider.Dragging && win.TitleValue == "Test slider press") { win.SetTitle("Test outside release"); }
+        if (slider.Dragging && ctx.MouseX < 0) { win.SetTitle("Test release now"); }
+        if (ev.Type == window.WindowEvent.Kind.MouseUp) { releasedOutside = true; }
+    }
+    Check(releasedOutside && !slider.Dragging && ctx.Captured == null, "outside release x=" + (ctx.MouseX as string) + " dragging=" + (slider.Dragging as string) + " title=" + win.TitleValue);
+    Check(button.OnMouseDown(ctx, down) && button.Pressed && ctx.Captured == button, "button captured");
+    win.SetTitle("Test capture loss");
+    WaitForFocus(win, false);
+    Check(!button.Pressed && !button.OnMouseUp(ctx, down), "button capture lost");
+
+    win.SetTitle("Test widgets");
+    var child = ui.Window("Secondary", 200, 120, ui.Label("test"));
+    for (var i = 0; i < 4; i += 1) {
+        app.AddWindow(child);
+        child.SetSize(260, 180);
+        app.RenderDirtyWindows();
+        var m = child.OsWindow.GetMetrics();
+        Check(m.WindowWidth == 260 && m.WindowHeight == 180, "logical size");
+        Check(child.Bounds.Width == m.PixelWidth && child.Bounds.Height == m.PixelHeight, "pixel size");
+        Check(child.Context.PixelsPerWindowX * m.WindowWidth == m.PixelWidth, "coordinate conversion");
+        var target = child.Target;
+        var native = child.OsWindow;
+        child.Close();
+        app.CleanupClosedWindows();
+        Check(target.IsDisposed() && !native.IsOpen() && child.Context == null, "secondary teardown");
+    }
+
+    win.ShowMessageBox("Test parent dialog", "Owned message", "info");
+    appmod.App.ShowMessageBox("Test app dialog", "Unowned message");
+    bar.Observing = true;
+    bar.Indeterminate(true);
+    app.Run();
+    Check(bar.Frames >= 5 && app.WindowList().Length == 0, "animation loop and shutdown");
+}

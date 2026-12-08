@@ -43,26 +43,26 @@ class ToolState {
             ui.Label("多窗口同步演示").FontSize(18),
             ui.Label("这是一个独立的系统窗口，与主窗口共享同一套 GPU 设备、字体和主题。").Muted(true).FontSize(13),
             ui.Divider(),
-            ui.Checkbox("覆盖已有输出文件", state.Overwrite, @[state](checked: bool) {
+            ui.Checkbox("覆盖已有输出文件", state.Overwrite).OnChange(@[state](checked: bool): void {
                 state.Overwrite = checked;
                 var flag = "关";
                 if (checked) { flag = "开"; }
                 state.AppendLog("[设置窗] 覆盖输出 = " + flag);
             }),
-            ui.Checkbox("保留元信息 (EXIF)", state.KeepMetadata, @[state](checked: bool) {
+            ui.Checkbox("保留元信息 (EXIF)", state.KeepMetadata).OnChange(@[state](checked: bool): void {
                 state.KeepMetadata = checked;
                 var flag = "关";
                 if (checked) { flag = "开"; }
                 state.AppendLog("[设置窗] 保留元信息 = " + flag);
             }),
             ui.HStack([
-                ui.Button("深色主题", @[app, state]() {
+                ui.Button("深色主题", @[app, state](): void {
                     state.DarkMode = true;
                     app.SetTheme(ui.DarkTheme());
                     state.ThemeButton.SetText("切换浅色主题");
                     state.AppendLog("[设置窗] 已切换全部窗口为深色主题");
                 }),
-                ui.Button("浅色主题", @[app, state]() {
+                ui.Button("浅色主题", @[app, state](): void {
                     state.DarkMode = false;
                     app.SetTheme(ui.LightTheme());
                     state.ThemeButton.SetText("切换深色主题");
@@ -72,14 +72,14 @@ class ToolState {
             ui.Spacer(),
             ui.HStack([
                 ui.Spacer(),
-                ui.Button("关闭此窗口", @[win]() {
+                ui.Button("关闭此窗口", @[win](): void {
                     win.Close();
                 }).Primary(true)
             ])
         ]).Gap(12).Padding(18);
 
         win.SetContent(content);
-        win.OnClose(@[state]() {
+        win.OnClose(@[state](): void {
             state.SettingsWin = null;
             state.AppendLog("[窗口] 已关闭偏好设置窗口");
         });
@@ -94,9 +94,11 @@ def main() {
     var mainWin = ui.Window("FeatherWidgets 小工具示例（多窗口）", 860, 620, null);
     state.MainWin = mainWin;
 
-    state.PathInput = ui.TextInput("", @[state](v: string) {
-        state.SelectedPath = v;
-    }).Placeholder("输入路径、点击右侧浏览，或直接拖入文件到窗口...");
+    state.PathInput = ui.TextInput("")
+        .Placeholder("输入路径、点击右侧浏览，或直接拖入文件到窗口...")
+        .OnChange(@[state](v: string): void {
+            state.SelectedPath = v;
+        });
 
     state.QualityLabel = ui.Label("压缩质量: 80%");
     state.Progress = ui.ProgressBar(0.8);
@@ -107,7 +109,7 @@ def main() {
     ]).Gap(6);
     state.LogScroll = ui.ScrollView(state.LogStack);
 
-    state.ThemeButton = ui.Button("切换浅色主题", @[app, state]() {
+    state.ThemeButton = ui.Button("切换浅色主题", @[app, state](): void {
         state.DarkMode = !state.DarkMode;
         if (state.DarkMode) {
             app.SetTheme(ui.DarkTheme());
@@ -120,8 +122,8 @@ def main() {
         }
     });
 
-    var noteInput = ui.TextInput("", null).Placeholder("试试输入中文（支持 IME 候选框定位），按回车记入日志...");
-    noteInput.OnSubmit(@[state, noteInput](text: string) {
+    var noteInput = ui.TextInput("").Placeholder("试试输入中文（支持 IME 候选框定位），按回车记入日志...");
+    noteInput.OnSubmit(@[state, noteInput](text: string): void {
         if (text.Length > 0) {
             state.AppendLog("[备注] " + text);
             noteInput.SetText("");
@@ -129,7 +131,7 @@ def main() {
         }
     });
 
-    mainWin.OnDropFile(@[state](path: string, x: number, y: number) {
+    mainWin.OnDropFile(@[state](path: string, x: number, y: number): void {
         state.SelectedPath = path;
         state.PathInput.SetText(path);
         state.AppendLog("[拖入文件] " + path);
@@ -140,7 +142,7 @@ def main() {
             ui.Label("FeatherWidgets 实用小工具模板").FontSize(22),
             ui.Label("纯 Feather 多窗口（App + UiWindow）+ 两阶段布局 + render.Canvas2D").Muted(true).FontSize(13)
         ]).Gap(4).Flex(1),
-        ui.Button("偏好设置...", @[app, state]() {
+        ui.Button("偏好设置...", @[app, state](): void {
             state.OpenSettingsWindow(app);
         }).AlignSelf(core.Align.Center),
         state.ThemeButton.AlignSelf(core.Align.Center)
@@ -151,8 +153,8 @@ def main() {
             ui.Label("目标文件 / 目录").FontSize(15),
             ui.HStack([
                 state.PathInput.Flex(1),
-                ui.Button("选择文件", @[mainWin, state]() {
-                    mainWin.OpenFileDialog([{ Name: "所有文件", Pattern: "*" }], "", false, @[state](paths: Array<string>, err: string) {
+                ui.Button("选择文件", @[mainWin, state](): void {
+                    mainWin.OpenFileDialog([{ Name: "所有文件", Pattern: "*" }], "", false, @[state](paths: Array<string>, err: string): void {
                         if (err.Length > 0) {
                             state.AppendLog("[错误] " + err);
                         } else if (paths.Length > 0) {
@@ -162,8 +164,8 @@ def main() {
                         }
                     });
                 }),
-                ui.Button("选择目录", @[mainWin, state]() {
-                    mainWin.OpenFolderDialog("", false, @[state](paths: Array<string>, err: string) {
+                ui.Button("选择目录", @[mainWin, state](): void {
+                    mainWin.OpenFolderDialog("", false, @[state](paths: Array<string>, err: string): void {
                         if (err.Length > 0) {
                             state.AppendLog("[错误] " + err);
                         } else if (paths.Length > 0) {
@@ -183,7 +185,7 @@ def main() {
                 state.QualityLabel.Flex(1),
                 ui.Label("拖动滑块实时联动进度条").Muted(true).FontSize(13)
             ]),
-            ui.Slider(0, 100, 80, @[mainWin, state](v: number) {
+            ui.Slider(0, 100, 80).OnChange(@[mainWin, state](v: number): void {
                 var pct = math.Round(v);
                 state.Quality = pct;
                 state.QualityLabel.SetText("压缩质量: " + (pct as string) + "%");
@@ -199,7 +201,7 @@ def main() {
         ui.VStack([
             ui.HStack([
                 ui.Label("运行日志").FontSize(15).Flex(1),
-                ui.Button("清空", @[state]() {
+                ui.Button("清空", @[state](): void {
                     state.LogStack.ClearChildren();
                     state.AppendLog("[系统] 日志已清空");
                 })
@@ -211,7 +213,7 @@ def main() {
 
     var footer = ui.HStack([
         state.StatusLabel.Flex(1).AlignSelf(core.Align.Center),
-        ui.Button("执行模拟任务", @[state]() {
+        ui.Button("执行模拟任务", @[state](): void {
             state.TaskCount += 1;
             var target = state.SelectedPath;
             if (target.Length == 0) { target = "(未指定路径)"; }

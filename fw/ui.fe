@@ -1,3 +1,4 @@
+import render;
 import core from "./core.fe";
 import layout from "./layout.fe";
 import controls from "./controls.fe";
@@ -38,6 +39,10 @@ export def ScrollView(child: core.Widget = null): layout.ScrollView {
     return layout.ScrollView(child);
 }
 
+export def ImageView(texture: render.Texture = null): controls.ImageView {
+    return controls.ImageView(texture);
+}
+
 export def Label(text: string): controls.Label {
     return controls.Label(text);
 }
@@ -46,22 +51,22 @@ export def Divider(thickness: number = 1): controls.Divider {
     return controls.Divider(thickness);
 }
 
-export def Button(text: string, onClick: dynamic = null): controls.Button {
+export def Button(text: string, onClick: () -> void): controls.Button {
     return controls.Button(text, onClick);
 }
 
-export def Checkbox(text: string, checked: bool = false, onChange: dynamic = null): controls.Checkbox {
-    return controls.Checkbox(text, checked, onChange);
+export def Checkbox(text: string, checked: bool = false): controls.Checkbox {
+    return controls.Checkbox(text, checked);
 }
 
-export def Slider(minVal: number, maxVal: number, value: number, onChange: dynamic = null): controls.Slider {
-    return controls.Slider(minVal, maxVal, value, onChange);
+export def Slider(minVal: number, maxVal: number, value: number): controls.Slider {
+    return controls.Slider(minVal, maxVal, value);
 }
 
 export def ProgressBar(ratio: number = 0): controls.ProgressBar {
     return controls.ProgressBar(ratio);
 }
 
-export def TextInput(initial: string = "", onChange: dynamic = null): controls.TextInput {
-    return controls.TextInput(initial, onChange);
+export def TextInput(initial: string = ""): controls.TextInput {
+    return controls.TextInput(initial);
 }

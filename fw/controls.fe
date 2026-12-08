@@ -1,7 +1,96 @@
 import math;
-import vm;
+import render;
+import time;
 import window;
 import core from "./core.fe";
+
+export enum ImageScale {
+    None,
+    Contain,
+    Stretch
+}
+
+export class ImageView extend core.Widget {
+    private var texture: render.Texture = null;
+    private var source: core.Rect = null;
+    private var mode: ImageScale = ImageScale.Contain;
+    private var tint: core.Color = null;
+    private var opacity: number = 1;
+
+    def ImageView(texture: render.Texture = null) {
+        super();
+        this.texture = texture;
+        this.tint = core.Color();
+    }
+
+    def SetTexture(texture: render.Texture): ImageView {
+        this.texture = texture;
+        if (this.LayoutContext != null) { this.LayoutContext.RequestLayout(); }
+        return this;
+    }
+
+    def SourceRect(rect: core.Rect = null): ImageView {
+        this.source = rect;
+        if (this.LayoutContext != null) { this.LayoutContext.RequestLayout(); }
+        return this;
+    }
+
+    def ScaleMode(mode: ImageScale): ImageView {
+        this.mode = mode;
+        if (this.LayoutContext != null) { this.LayoutContext.RequestRedraw(); }
+        return this;
+    }
+
+    def Tint(color: core.Color): ImageView {
+        this.tint = color;
+        if (this.LayoutContext != null) { this.LayoutContext.RequestRedraw(); }
+        return this;
+    }
+
+    def Opacity(value: number): ImageView {
+        this.opacity = math.Clamp(value, 0, 1);
+        if (this.LayoutContext != null) { this.LayoutContext.RequestRedraw(); }
+        return this;
+    }
+
+    private def SourcePixels(): core.Rect {
+        if (this.texture == null) { return core.Rect(); }
+        var w = this.texture.Width;
+        var h = this.texture.Height;
+        if (this.source == null) { return core.Rect(0, 0, w, h); }
+        var x = math.Clamp(this.source.X, 0, w);
+        var y = math.Clamp(this.source.Y, 0, h);
+        return core.Rect(x, y, math.Max(0, math.Min(w, this.source.Right()) - x),
+                               math.Max(0, math.Min(h, this.source.Bottom()) - y));
+    }
+
+    override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
+        var src = this.SourcePixels();
+        return core.Size(src.Width, src.Height);
+    }
+
+    override def Render(ctx: core.UiContext): void {
+        var b = this.Bounds;
+        if (!this.VisibleValue || b.Width <= 0 || b.Height <= 0) { return; }
+        var src = this.SourcePixels();
+        if (src.Width <= 0 || src.Height <= 0) { return; }
+        var w = src.Width;
+        var h = src.Height;
+        if (this.mode == ImageScale.Contain) {
+            var scale = math.Min(b.Width / w, b.Height / h);
+            w *= scale;
+            h *= scale;
+        } else if (this.mode == ImageScale.Stretch) {
+            w = b.Width;
+            h = b.Height;
+        }
+        ctx.Canvas.PushClip(b.X, b.Y, b.Width, b.Height);
+        ctx.Canvas.DrawTexture(this.texture, b.X + (b.Width - w) * 0.5, b.Y + (b.Height - h) * 0.5,
+                               w, h, this.tint.WithAlpha(this.tint.A * this.opacity),
+                               src.X, src.Y, src.Width, src.Height);
+        ctx.Canvas.PopClip();
+    }
+}
 
 export class Label extend core.Widget {
     var TextValue: string = "";
@@ -79,15 +168,21 @@ export class Divider extend core.Widget {
 export class Button extend core.Widget {
     var TextValue: string = "";
     var PrimaryValue: bool = false;
-    var OnClickCallback: dynamic = null;
+    private var onClick: dynamic = null;
     var Pressed: bool = false;
     var PadX: number = 16;
     var PadY: number = 8;
 
-    def Button(text: string, onClick: dynamic = null) {
+    def Button(text: string, onClick: () -> void) {
+        super();
         this.TextValue = text;
-        this.OnClickCallback = onClick;
+        this.onClick = onClick;
         this.CursorShape = window.Window.Cursor.Pointer;
+    }
+
+    def OnClick(cb: () -> void): Button {
+        this.onClick = cb;
+        return this;
     }
 
     def Primary(v: bool = true): Button {
@@ -135,10 +230,12 @@ export class Button extend core.Widget {
         ctx.Canvas.DrawText(ctx.Font, this.TextValue, tx, ty, ctx.Theme.FontSize, fg);
     }
 
+    override def OnCaptureLost(ctx: core.UiContext): void { this.Pressed = false; }
+
     override def OnMouseDown(ctx: core.UiContext, ev: core.MouseInfo): bool {
         if (!this.EnabledValue || ev.Button != 1) { return false; }
+        if (!ctx.SetCapture(this)) { return false; }
         this.Pressed = true;
-        ctx.Captured = this;
         ctx.SetFocus(null);
         ctx.RequestRedraw();
         return true;
@@ -146,11 +243,10 @@ export class Button extend core.Widget {
 
     override def OnMouseUp(ctx: core.UiContext, ev: core.MouseInfo): bool {
         if (ev.Button != 1 || !this.Pressed) { return false; }
-        this.Pressed = false;
-        if (ctx.Captured == this) { ctx.Captured = null; }
-        ctx.RequestRedraw();
-        if (this.EnabledValue && this.Bounds.Contains(ev.X, ev.Y) && !(this.OnClickCallback is null)) {
-            vm.Invoke(this.OnClickCallback, []);
+        ctx.SetCapture(null);
+        if (this.EnabledValue && this.Bounds.Contains(ev.X, ev.Y) && !(this.onClick is null)) {
+            var cb = this.onClick as () -> void;
+            cb();
         }
         return true;
     }
@@ -159,14 +255,19 @@ export class Button extend core.Widget {
 export class Checkbox extend core.Widget {
     var TextValue: string = "";
     var Checked: bool = false;
-    var OnChangeCallback: dynamic = null;
+    private var onChange: dynamic = null;
     var BoxSize: number = 18;
 
-    def Checkbox(text: string, checked: bool = false, onChange: dynamic = null) {
+    def Checkbox(text: string, checked: bool = false) {
+        super();
         this.TextValue = text;
         this.Checked = checked;
-        this.OnChangeCallback = onChange;
         this.CursorShape = window.Window.Cursor.Pointer;
+    }
+
+    def OnChange(cb: (bool) -> void): Checkbox {
+        this.onChange = cb;
+        return this;
     }
 
     override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
@@ -205,8 +306,9 @@ export class Checkbox extend core.Widget {
         this.Checked = !this.Checked;
         ctx.SetFocus(null);
         ctx.RequestRedraw();
-        if (!(this.OnChangeCallback is null)) {
-            vm.Invoke(this.OnChangeCallback, [this.Checked]);
+        if (!(this.onChange is null)) {
+            var cb = this.onChange as (bool) -> void;
+            cb(this.Checked);
         }
         return true;
     }
@@ -216,15 +318,41 @@ export class Slider extend core.Widget {
     var MinValue: number = 0;
     var MaxValue: number = 100;
     var CurrentValue: number = 50;
-    var OnChangeCallback: dynamic = null;
+    private var onChange: dynamic = null;
+    var StepValue: number = 0;
     var Dragging: bool = false;
 
-    def Slider(minVal: number, maxVal: number, value: number, onChange: dynamic = null) {
+    def Slider(minVal: number, maxVal: number, value: number) {
+        super();
         this.MinValue = minVal;
         this.MaxValue = maxVal;
         this.CurrentValue = math.Clamp(value, minVal, maxVal);
-        this.OnChangeCallback = onChange;
         this.CursorShape = window.Window.Cursor.Pointer;
+    }
+
+    def Step(step: number): Slider { return this.SetStep(step); }
+
+    def SetStep(step: number): Slider {
+        this.StepValue = math.Max(0, step);
+        this.ApplyValue(this.CurrentValue);
+        return this;
+    }
+
+    def SetRange(minVal: number, maxVal: number): Slider {
+        if (minVal > maxVal) { throw Error("Slider minimum exceeds maximum"); }
+        this.MinValue = minVal;
+        this.MaxValue = maxVal;
+        if (this.LayoutContext != null) {
+            if (minVal == maxVal && this.LayoutContext.Captured == this) { this.LayoutContext.SetCapture(null); }
+            this.LayoutContext.RequestRedraw();
+        }
+        this.ApplyValue(this.CurrentValue);
+        return this;
+    }
+
+    def OnChange(cb: (number) -> void): Slider {
+        this.onChange = cb;
+        return this;
     }
 
     override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
@@ -236,12 +364,21 @@ export class Slider extend core.Widget {
         var trackX = this.Bounds.X + r;
         var trackW = math.Max(1, this.Bounds.Width - r * 2);
         var t = math.Clamp((mx - trackX) / trackW, 0, 1);
-        var next = this.MinValue + (this.MaxValue - this.MinValue) * t;
+        this.ApplyValue(this.MinValue + (this.MaxValue - this.MinValue) * t);
+    }
+
+    private def ApplyValue(value: number): void {
+        var next = value;
+        if (this.StepValue > 0) {
+            next = this.MinValue + math.Round((value - this.MinValue) / this.StepValue) * this.StepValue;
+        }
+        next = math.Clamp(next, this.MinValue, this.MaxValue);
         if (next != this.CurrentValue) {
             this.CurrentValue = next;
-            ctx.RequestRedraw();
-            if (!(this.OnChangeCallback is null)) {
-                vm.Invoke(this.OnChangeCallback, [next]);
+            if (this.LayoutContext != null) { this.LayoutContext.RequestRedraw(); }
+            if (!(this.onChange is null)) {
+                var cb = this.onChange as (number) -> void;
+                cb(next);
             }
         }
     }
@@ -257,21 +394,28 @@ export class Slider extend core.Widget {
         var t = 0;
         if (span > 0) { t = math.Clamp((this.CurrentValue - this.MinValue) / span, 0, 1); }
 
+        var accent = ctx.Theme.Accent;
+        var thumbColor = ctx.Theme.TextOnAccent;
+        if (!this.EnabledValue || span == 0) {
+            accent = ctx.Theme.TextMuted.WithAlpha(0.45);
+            thumbColor = ctx.Theme.SurfaceHover;
+        }
         ctx.Canvas.FillRoundedRect(trackX, trackY, trackW, trackH, 3, ctx.Theme.Surface);
         if (t > 0) {
-            ctx.Canvas.FillRoundedRect(trackX, trackY, trackW * t, trackH, 3, ctx.Theme.Accent);
+            ctx.Canvas.FillRoundedRect(trackX, trackY, trackW * t, trackH, 3, accent);
         }
         var cx = trackX + trackW * t;
         var cy = this.Bounds.Y + this.Bounds.Height * 0.5;
-        var thumbColor = ctx.Theme.TextOnAccent;
         ctx.Canvas.FillCircle(cx, cy, r, thumbColor);
-        ctx.Canvas.StrokeCircle(cx, cy, r, ctx.Theme.Accent, 2);
+        ctx.Canvas.StrokeCircle(cx, cy, r, accent, 2);
     }
 
+    override def OnCaptureLost(ctx: core.UiContext): void { this.Dragging = false; }
+
     override def OnMouseDown(ctx: core.UiContext, ev: core.MouseInfo): bool {
-        if (!this.EnabledValue || ev.Button != 1) { return false; }
+        if (!this.EnabledValue || this.MinValue == this.MaxValue || ev.Button != 1) { return false; }
+        if (!ctx.SetCapture(this)) { return false; }
         this.Dragging = true;
-        ctx.Captured = this;
         ctx.SetFocus(null);
         this.UpdateFromX(ctx, ev.X);
         return true;
@@ -285,22 +429,33 @@ export class Slider extend core.Widget {
 
     override def OnMouseUp(ctx: core.UiContext, ev: core.MouseInfo): bool {
         if (!this.Dragging || ev.Button != 1) { return false; }
-        this.Dragging = false;
-        if (ctx.Captured == this) { ctx.Captured = null; }
-        ctx.RequestRedraw();
+        ctx.SetCapture(null);
         return true;
     }
 }
 
 export class ProgressBar extend core.Widget {
+    var IndeterminateValue: bool = false;
+    private var animationStart: number = 0;
     var Ratio: number = 0;
 
     def ProgressBar(ratio: number = 0) {
         this.Ratio = math.Clamp(ratio, 0, 1);
     }
 
+    def Indeterminate(enabled: bool): ProgressBar { return this.SetIndeterminate(enabled); }
+
+    def SetIndeterminate(enabled: bool): ProgressBar {
+        if (this.IndeterminateValue == enabled) { return this; }
+        this.IndeterminateValue = enabled;
+        if (enabled) { this.animationStart = time.Monotonic(); }
+        if (this.LayoutContext != null) { this.LayoutContext.RequestRedraw(); }
+        return this;
+    }
+
     def SetValue(ratio: number): ProgressBar {
         this.Ratio = math.Clamp(ratio, 0, 1);
+        if (this.LayoutContext != null) { this.LayoutContext.RequestRedraw(); }
         return this;
     }
 
@@ -313,8 +468,15 @@ export class ProgressBar extend core.Widget {
         var r = this.Bounds.Height * 0.5;
         ctx.Canvas.FillRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, r, ctx.Theme.Surface);
         var fillW = this.Bounds.Width * this.Ratio;
+        var x = this.Bounds.X;
+        if (this.IndeterminateValue && this.Bounds.Width > 0 && this.Bounds.Height > 0) {
+            fillW = this.Bounds.Width * 0.28;
+            var elapsed = time.Monotonic() - this.animationStart;
+            x += (this.Bounds.Width - fillW) * (1 - math.Cos(elapsed * math.Tau / 1.6)) * 0.5;
+            ctx.RequestAnimationFrame();
+        }
         if (fillW > 0) {
-            ctx.Canvas.FillRoundedRect(this.Bounds.X, this.Bounds.Y, fillW, this.Bounds.Height, r, ctx.Theme.Accent);
+            ctx.Canvas.FillRoundedRect(x, this.Bounds.Y, fillW, this.Bounds.Height, r, ctx.Theme.Accent);
         }
     }
 }
@@ -322,17 +484,17 @@ export class ProgressBar extend core.Widget {
 export class TextInput extend core.Widget {
     var TextValue: string = "";
     var PlaceholderValue: string = "";
-    var OnChangeCallback: dynamic = null;
-    var OnSubmitCallback: dynamic = null;
+    private var onChange: dynamic = null;
+    private var onSubmit: dynamic = null;
     var CaretByte: number = 0;
     var ComposingText: string = "";
     var PadX: number = 10;
     var PadY: number = 8;
 
-    def TextInput(initial: string = "", onChange: dynamic = null) {
+    def TextInput(initial: string = "") {
+        super();
         this.TextValue = initial;
         this.CaretByte = initial.Length;
-        this.OnChangeCallback = onChange;
         this.Focusable = true;
         this.CursorShape = window.Window.Cursor.Text;
     }
@@ -342,8 +504,13 @@ export class TextInput extend core.Widget {
         return this;
     }
 
-    def OnSubmit(cb: dynamic): TextInput {
-        this.OnSubmitCallback = cb;
+    def OnChange(cb: (string) -> void): TextInput {
+        this.onChange = cb;
+        return this;
+    }
+
+    def OnSubmit(cb: (string) -> void): TextInput {
+        this.onSubmit = cb;
         return this;
     }
 
@@ -355,8 +522,9 @@ export class TextInput extend core.Widget {
 
     def NotifyChange(ctx: core.UiContext): void {
         ctx.RequestRedraw();
-        if (!(this.OnChangeCallback is null)) {
-            vm.Invoke(this.OnChangeCallback, [this.TextValue]);
+        if (!(this.onChange is null)) {
+            var cb = this.onChange as (string) -> void;
+            cb(this.TextValue);
         }
     }
 
@@ -364,11 +532,11 @@ export class TextInput extend core.Widget {
         var prefix = this.TextValue.Substring(0, this.CaretByte);
         var pm = ctx.Font.MeasureText(prefix, ctx.Theme.FontSize);
         ctx.Window.SetTextInputArea(
-            math.Floor(this.Bounds.X + this.PadX),
-            math.Floor(this.Bounds.Y),
-            math.Max(1, math.Ceil(this.Bounds.Width - this.PadX * 2)),
-            math.Max(1, math.Ceil(this.Bounds.Height)),
-            math.Floor(pm.Width)
+            math.Floor((this.Bounds.X + this.PadX) / ctx.PixelsPerWindowX),
+            math.Floor(this.Bounds.Y / ctx.PixelsPerWindowY),
+            math.Max(1, math.Ceil((this.Bounds.Width - this.PadX * 2) / ctx.PixelsPerWindowX)),
+            math.Max(1, math.Ceil(this.Bounds.Height / ctx.PixelsPerWindowY)),
+            math.Floor(pm.Width / ctx.PixelsPerWindowX)
         );
     }
 
@@ -533,8 +701,9 @@ export class TextInput extend core.Widget {
             return true;
         }
         if (ev.Key == "Return" || ev.Key == "Keypad Enter") {
-            if (!(this.OnSubmitCallback is null)) {
-                vm.Invoke(this.OnSubmitCallback, [this.TextValue]);
+            if (!(this.onSubmit is null)) {
+                var cb = this.onSubmit as (string) -> void;
+                cb(this.TextValue);
             }
             return true;
         }

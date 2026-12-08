@@ -189,6 +189,9 @@ export class UiContext {
     var MouseY: number = 0;
     var NeedsLayout: bool = true;
     var NeedsRedraw: bool = true;
+    var AnimationFrameRequested: bool = false;
+    var PixelsPerWindowX: number = 1;
+    var PixelsPerWindowY: number = 1;
     var CurrentCursor: window.Window.Cursor = window.Window.Cursor.Default;
 
     def UiContext(win: window.Window, dev: render.Device, canvas: render.Canvas2D, font: render.Font, theme: Theme) {
@@ -206,6 +209,26 @@ export class UiContext {
     def RequestLayout(): void {
         this.NeedsLayout = true;
         this.NeedsRedraw = true;
+    }
+
+    def RequestAnimationFrame(): void {
+        this.AnimationFrameRequested = true;
+    }
+
+    def SetCapture(target: Widget): bool {
+        if (this.Captured == target) { return true; }
+        var previous = this.Captured;
+        if (target != null) {
+            // Queued mouse-down events can outlive native keyboard focus.
+            try { this.Window.CaptureMouse(true); }
+            catch (err) { return false; }
+        } else {
+            this.Window.CaptureMouse(false);
+        }
+        this.Captured = target;
+        if (previous != null) { previous.OnCaptureLost(this); }
+        this.RequestRedraw();
+        return true;
     }
 
     def SetCursor(cursor: window.Window.Cursor): void {
@@ -279,6 +302,7 @@ export class TextEditInfo {
 
 export class Widget {
     var Bounds: Rect = null;
+    var LayoutContext: UiContext = null;
     var DesiredSize: Size = null;
 
     // Slot / layout hints (Slate-style chainable properties)
@@ -343,17 +367,25 @@ export class Widget {
     }
 
     def Visible(v: bool): Widget {
+        if (this.VisibleValue == v) { return this; }
         this.VisibleValue = v;
+        if (this.LayoutContext != null) { this.LayoutContext.RequestLayout(); }
         return this;
     }
 
     def Enabled(v: bool): Widget {
+        if (this.EnabledValue == v) { return this; }
         this.EnabledValue = v;
+        if (this.LayoutContext != null) {
+            if (!v && this.LayoutContext.Captured == this) { this.LayoutContext.SetCapture(null); }
+            this.LayoutContext.RequestRedraw();
+        }
         return this;
     }
 
     // Two-pass WPF/Slate layout protocol: Measure + Arrange
     def Measure(ctx: UiContext, availW: number, availH: number): Size {
+        this.LayoutContext = ctx;
         if (!this.VisibleValue) {
             this.DesiredSize = Size(0, 0);
             return this.DesiredSize;
@@ -409,5 +441,6 @@ export class Widget {
     def OnKeyDown(ctx: UiContext, ev: KeyInfo): bool { return false; }
     def OnTextInput(ctx: UiContext, text: string): bool { return false; }
     def OnTextEditing(ctx: UiContext, ev: TextEditInfo): bool { return false; }
+    def OnCaptureLost(ctx: UiContext): void {}
     def OnFocusChanged(ctx: UiContext, focused: bool): void {}
 }

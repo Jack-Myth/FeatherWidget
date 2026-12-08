@@ -1,4 +1,3 @@
-import vm;
 import window;
 import render;
 import collections;
@@ -22,11 +21,12 @@ export class UiWindow extend core.Widget {
     var Target: render.RenderTarget = null;
     var Context: core.UiContext = null;
     var IsPrimary: bool = false;
+    var Minimized: bool = false;
     var Closed: bool = false;
 
-    var OnCloseCallback: dynamic = null;
-    var OnDropFileCallback: dynamic = null;
-    var DialogCallbacks: collections.Map<number, dynamic>;
+    private var onClose: dynamic = null;
+    private var onDropFile: dynamic = null;
+    var DialogCallbacks: collections.Map<number, (Array<string>, string) -> void>;
 
     def UiWindow(title: string = "FeatherWidgets", width: number = 880, height: number = 600, content: core.Widget = null) {
         super();
@@ -34,7 +34,7 @@ export class UiWindow extend core.Widget {
         this.InitWidth = width;
         this.InitHeight = height;
         this.Content = content;
-        this.DialogCallbacks = collections.Map<number, dynamic>.Create();
+        this.DialogCallbacks = collections.Map<number, (Array<string>, string) -> void>.Create();
     }
 
     def Resizable(v: bool): UiWindow {
@@ -50,24 +50,39 @@ export class UiWindow extend core.Widget {
         return this;
     }
 
+    def SetSize(w: number, h: number): UiWindow {
+        if (w <= 0 || h <= 0) { throw Error("Window size must be positive"); }
+        this.InitWidth = w;
+        this.InitHeight = h;
+        if (this.IsOpen()) {
+            this.OsWindow.SetSize(w, h);
+            this.SyncMetrics(this.OsWindow.GetMetrics());
+        }
+        return this;
+    }
+
+    def ShowMessageBox(title: string, message: string, kind: string = "info"): void {
+        if (this.IsOpen()) { this.OsWindow.ShowMessageBox(title, message, kind); }
+    }
+
     def SetContent(content: core.Widget): UiWindow {
         this.Content = content;
         if (this.Context != null) {
             this.Context.Hovered = null;
-            this.Context.Focused = null;
-            this.Context.Captured = null;
+            this.Context.SetFocus(null);
+            this.Context.SetCapture(null);
             this.Context.RequestLayout();
         }
         return this;
     }
 
-    def OnClose(cb: dynamic): UiWindow {
-        this.OnCloseCallback = cb;
+    def OnClose(cb: () -> void): UiWindow {
+        this.onClose = cb;
         return this;
     }
 
-    def OnDropFile(cb: dynamic): UiWindow {
-        this.OnDropFileCallback = cb;
+    def OnDropFile(cb: (string, number, number) -> void): UiWindow {
+        this.onDropFile = cb;
         return this;
     }
 
@@ -86,33 +101,31 @@ export class UiWindow extend core.Widget {
     def Close(): void {
         if (this.Closed) { return; }
         this.Closed = true;
-        if (!(this.OnCloseCallback is null)) {
-            vm.Invoke(this.OnCloseCallback, []);
+        if (!(this.onClose is null)) {
+            var cb = this.onClose as () -> void;
+            cb();
         }
     }
 
-    def OpenFileDialog(filters: dynamic, defaultLocation: string, allowMany: bool, onResult: dynamic): void {
+    def OpenFileDialog(filters: dynamic, defaultLocation: string, allowMany: bool,
+                       onResult: (Array<string>, string) -> void): void {
         if (!this.IsOpen()) { return; }
         var id = this.OsWindow.OpenFileDialog(filters, defaultLocation, allowMany);
-        if (!(onResult is null)) {
-            this.DialogCallbacks.Set(id, onResult);
-        }
+        this.DialogCallbacks.Set(id, onResult);
     }
 
-    def SaveFileDialog(filters: dynamic, defaultLocation: string, onResult: dynamic): void {
+    def SaveFileDialog(filters: dynamic, defaultLocation: string,
+                       onResult: (Array<string>, string) -> void): void {
         if (!this.IsOpen()) { return; }
         var id = this.OsWindow.SaveFileDialog(filters, defaultLocation);
-        if (!(onResult is null)) {
-            this.DialogCallbacks.Set(id, onResult);
-        }
+        this.DialogCallbacks.Set(id, onResult);
     }
 
-    def OpenFolderDialog(defaultLocation: string, allowMany: bool, onResult: dynamic): void {
+    def OpenFolderDialog(defaultLocation: string, allowMany: bool,
+                         onResult: (Array<string>, string) -> void): void {
         if (!this.IsOpen()) { return; }
         var id = this.OsWindow.OpenFolderDialog(defaultLocation, allowMany);
-        if (!(onResult is null)) {
-            this.DialogCallbacks.Set(id, onResult);
-        }
+        this.DialogCallbacks.Set(id, onResult);
     }
 
     override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
@@ -141,8 +154,16 @@ export class UiWindow extend core.Widget {
         return null;
     }
 
-    static def ToMouseInfo(ev: window.MouseEvent): core.MouseInfo {
-        return core.MouseInfo(ev.X, ev.Y, ev.DeltaX, ev.DeltaY, ev.Button, ev.Clicks);
+    def ToMouseInfo(ev: window.MouseEvent): core.MouseInfo {
+        var sx = this.Context.PixelsPerWindowX;
+        var sy = this.Context.PixelsPerWindowY;
+        var dx = ev.DeltaX;
+        var dy = ev.DeltaY;
+        if (ev.Type == window.WindowEvent.Kind.MouseMove) {
+            dx *= sx;
+            dy *= sy;
+        }
+        return core.MouseInfo(ev.X * sx, ev.Y * sy, dx, dy, ev.Button, ev.Clicks);
     }
 
     static def ToKeyInfo(ev: window.KeyEvent): core.KeyInfo {
@@ -173,16 +194,9 @@ export class UiWindow extend core.Widget {
                 this.Close();
             case window.WindowEvent.Kind.Resize:
                 var re = ev as window.ResizeEvent;
-                if (!re.Metrics.Minimized && re.Metrics.PixelWidth > 0 && re.Metrics.PixelHeight > 0) {
-                    if (this.IsPrimary) {
-                        this.Context.Device.Resize(re.Metrics.PixelWidth, re.Metrics.PixelHeight);
-                    } else if (this.Target != null && !this.Target.IsDisposed()) {
-                        this.Target.Resize(re.Metrics.PixelWidth, re.Metrics.PixelHeight);
-                    }
-                    this.Context.RequestLayout();
-                }
+                this.SyncMetrics(re.Metrics);
             case window.WindowEvent.Kind.MouseMove:
-                var me = UiWindow.ToMouseInfo(ev as window.MouseEvent);
+                var me = this.ToMouseInfo(ev as window.MouseEvent);
                 this.Context.MouseX = me.X;
                 this.Context.MouseY = me.Y;
                 if (this.Context.Captured != null) {
@@ -203,7 +217,7 @@ export class UiWindow extend core.Widget {
                     }
                 }
             case window.WindowEvent.Kind.MouseDown:
-                var md = UiWindow.ToMouseInfo(ev as window.MouseEvent);
+                var md = this.ToMouseInfo(ev as window.MouseEvent);
                 this.Context.MouseX = md.X;
                 this.Context.MouseY = md.Y;
                 var hit = this.HitTest(md.X, md.Y);
@@ -215,7 +229,7 @@ export class UiWindow extend core.Widget {
                     this.Context.SetFocus(null);
                 }
             case window.WindowEvent.Kind.MouseUp:
-                var mu = UiWindow.ToMouseInfo(ev as window.MouseEvent);
+                var mu = this.ToMouseInfo(ev as window.MouseEvent);
                 this.Context.MouseX = mu.X;
                 this.Context.MouseY = mu.Y;
                 if (this.Context.Captured != null) {
@@ -228,7 +242,7 @@ export class UiWindow extend core.Widget {
                     }
                 }
             case window.WindowEvent.Kind.MouseWheel:
-                var mw = UiWindow.ToMouseInfo(ev as window.MouseEvent);
+                var mw = this.ToMouseInfo(ev as window.MouseEvent);
                 this.RouteWheelRecursive(this.Content, mw);
             case window.WindowEvent.Kind.KeyDown:
                 var ke = UiWindow.ToKeyInfo(ev as window.KeyEvent);
@@ -246,25 +260,44 @@ export class UiWindow extend core.Widget {
                     this.Context.Focused.OnTextEditing(this.Context, core.TextEditInfo(te.Text, te.Start, te.Length));
                 }
             case window.WindowEvent.Kind.FocusLost:
-                this.Context.Captured = null;
+                this.Context.SetCapture(null);
                 this.Context.RequestRedraw();
             case window.WindowEvent.Kind.DropFile:
                 var df = ev as window.DropFileEvent;
-                if (!(this.OnDropFileCallback is null)) {
-                    vm.Invoke(this.OnDropFileCallback, [df.Path, df.X, df.Y]);
+                if (!(this.onDropFile is null)) {
+                    var cb = this.onDropFile as (string, number, number) -> void;
+                    cb(df.Path, df.X * this.Context.PixelsPerWindowX, df.Y * this.Context.PixelsPerWindowY);
                 }
             case window.WindowEvent.Kind.FileDialog:
                 var fd = ev as window.FileDialogEvent;
                 if (this.DialogCallbacks.Has(fd.RequestId)) {
                     var cb = this.DialogCallbacks.Get(fd.RequestId);
                     this.DialogCallbacks.Remove(fd.RequestId);
-                    vm.Invoke(cb, [fd.GetPaths(), fd.Error]);
+                    cb(fd.GetPaths(), fd.Error);
                 }
             case window.WindowEvent.Kind.Wake:
                 this.Context.RequestRedraw();
             default:
                 // Ignore KeyUp, FocusGained
         }
+    }
+
+    def SyncMetrics(metrics: window.WindowMetrics): void {
+        this.Minimized = metrics.Minimized;
+        if (this.Minimized || metrics.WindowWidth <= 0 || metrics.WindowHeight <= 0 ||
+            metrics.PixelWidth <= 0 || metrics.PixelHeight <= 0) { return; }
+        this.InitWidth = metrics.WindowWidth;
+        this.InitHeight = metrics.WindowHeight;
+        this.Context.PixelsPerWindowX = metrics.PixelWidth / metrics.WindowWidth;
+        this.Context.PixelsPerWindowY = metrics.PixelHeight / metrics.WindowHeight;
+        if (this.SurfaceWidth() != metrics.PixelWidth || this.SurfaceHeight() != metrics.PixelHeight) {
+            if (this.IsPrimary) {
+                this.Context.Device.Resize(metrics.PixelWidth, metrics.PixelHeight);
+            } else {
+                this.Target.Resize(metrics.PixelWidth, metrics.PixelHeight);
+            }
+        }
+        this.Context.RequestLayout();
     }
 
     def SurfaceWidth(): number {
@@ -282,7 +315,25 @@ export class UiWindow extend core.Widget {
     def ReleaseNative(): void {
         if (this.Target != null && !this.Target.IsDisposed()) {
             this.Target.Dispose();
+            // Submit destruction and wait for the previous bgfx command buffer
+            // before SDL destroys the native window used by the swap chain.
+            for (var i = 0; i < 2; i += 1) {
+                this.Context.Device.BeginFrame();
+                this.Context.Device.EndFrame();
+            }
         }
+        if (this.Context != null) {
+            this.Context.SetCapture(null);
+            this.Context.SetFocus(null);
+            this.Context.Hovered = null;
+            this.Context.Window = null;
+            this.Context.Canvas = null;
+            this.Context.Device = null;
+            this.Context.Font = null;
+            this.Context = null;
+            this.LayoutContext = null;
+        }
+        this.DialogCallbacks.Clear();
         this.Target = null;
         if (this.OsWindow != null && this.OsWindow.IsOpen()) {
             this.OsWindow.Close();
@@ -334,27 +385,41 @@ export class App {
         throw Error("Unable to load a system font; please set AppConfig.FontPath");
     }
 
+    static def ShowMessageBox(title: string, message: string, kind: string = "info"): void {
+        window.ShowMessageBox(title, message, kind);
+    }
+
     def AddWindow(win: UiWindow): UiWindow {
+        if (win.OsWindow != null) {
+            if (win.IsOpen() || win.IsPrimary) { throw Error("Window already registered"); }
+            this.CleanupClosedWindows();
+            if (win.OsWindow != null) { throw Error("Window belongs to another app"); }
+        }
         win.Closed = false;
         win.OsWindow = window.Create({
             Title: win.TitleValue,
             Width: win.InitWidth,
             Height: win.InitHeight,
             Resizable: win.ResizableValue,
-            HighDpi: false
+            HighDpi: true
         });
-        if (this.Device == null) {
-            this.Device = render.Device.Create(win.OsWindow, { VSync: true });
-            this.Canvas = render.Canvas2D.Create(this.Device);
-            this.Font = App.LoadDefaultFont(this.FontPath);
-            win.IsPrimary = true;
-            win.Target = null;
-            this.PrimaryWindow = win;
-        } else {
-            win.IsPrimary = false;
-            win.Target = render.RenderTarget.CreateForWindow(this.Device, win.OsWindow);
+        win.IsPrimary = this.Device == null;
+        try {
+            if (win.IsPrimary) {
+                this.Device = render.Device.Create(win.OsWindow, { VSync: true });
+                this.Canvas = render.Canvas2D.Create(this.Device);
+                this.Font = App.LoadDefaultFont(this.FontPath);
+            } else {
+                win.Target = render.RenderTarget.CreateForWindow(this.Device, win.OsWindow);
+            }
+            win.Context = core.UiContext(win.OsWindow, this.Device, this.Canvas, this.Font, this.Theme);
+            win.SyncMetrics(win.OsWindow.GetMetrics());
+        } catch (err) {
+            if (win.IsPrimary) { this.ReleaseDevice(); }
+            win.ReleaseNative();
+            throw err;
         }
-        win.Context = core.UiContext(win.OsWindow, this.Device, this.Canvas, this.Font, this.Theme);
+        if (win.IsPrimary) { this.PrimaryWindow = win; }
         this.WindowList().Add(win);
         this.RequestRedrawAll();
         return win;
@@ -385,7 +450,7 @@ export class App {
         var anyDirty = false;
         for (var i = 0; i < list.Length; i += 1) {
             var w = list[i];
-            if (w.IsOpen() && (w.Context.NeedsLayout || w.Context.NeedsRedraw)) {
+            if (w.IsOpen() && !w.Minimized && (w.Context.NeedsLayout || w.Context.NeedsRedraw)) {
                 anyDirty = true;
                 break;
             }
@@ -395,15 +460,17 @@ export class App {
         this.Device.BeginFrame();
         for (var i = 0; i < list.Length; i += 1) {
             var w = list[i];
-            if (!w.IsOpen()) { continue; }
+            if (!w.IsOpen() || w.Minimized || !(w.Context.NeedsLayout || w.Context.NeedsRedraw)) { continue; }
             var sw = w.SurfaceWidth();
             var sh = w.SurfaceHeight();
             if (sw <= 0 || sh <= 0) { continue; }
 
+            w.Context.NeedsRedraw = false;
+            w.Context.AnimationFrameRequested = false;
             if (w.Context.NeedsLayout) {
+                w.Context.NeedsLayout = false;
                 w.Measure(w.Context, sw, sh);
                 w.Arrange(w.Context, 0, 0, sw, sh);
-                w.Context.NeedsLayout = false;
             }
 
             var bg = w.Context.Theme.Background;
@@ -412,7 +479,6 @@ export class App {
             w.Render(w.Context);
             this.Canvas.ClearClip();
             this.Device.EndPass();
-            w.Context.NeedsRedraw = false;
         }
         this.Device.EndFrame();
     }
@@ -439,8 +505,18 @@ export class App {
         this.RenderDirtyWindows();
 
         while (this.CleanupClosedWindows()) {
-            window.WaitEvents(-1);
             var list = this.WindowList();
+            var timeout = -1;
+            for (var i = 0; i < list.Length; i += 1) {
+                var w = list[i];
+                if (!w.IsOpen() || w.Minimized) { continue; }
+                if (w.Context.NeedsLayout || w.Context.NeedsRedraw) { timeout = 0; }
+                if (w.Context.AnimationFrameRequested) {
+                    w.RequestRedraw();
+                    if (timeout < 0) { timeout = 16; }
+                }
+            }
+            window.WaitEvents(timeout);
             for (var i = 0; i < list.Length; i += 1) {
                 var w = list[i];
                 while (w.IsOpen()) {
@@ -463,15 +539,22 @@ export class App {
             }
         }
         list.Clear();
+        this.ReleaseDevice();
+        if (this.PrimaryWindow != null) {
+            this.PrimaryWindow.ReleaseNative();
+            this.PrimaryWindow = null;
+        }
+    }
+
+    private def ReleaseDevice(): void {
         if (this.Canvas != null && !this.Canvas.IsDisposed()) {
             this.Canvas.Dispose();
         }
         if (this.Device != null && this.Device.IsOpen()) {
             this.Device.Close();
         }
-        if (this.PrimaryWindow != null) {
-            this.PrimaryWindow.ReleaseNative();
-            this.PrimaryWindow = null;
-        }
+        this.Font = null;
+        this.Canvas = null;
+        this.Device = null;
     }
 }
