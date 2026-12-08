@@ -1,0 +1,543 @@
+import math;
+import vm;
+import window;
+import core from "./core.fe";
+
+export class Label extend core.Widget {
+    var TextValue: string = "";
+    var SizeValue: number = -1;
+    var ColorValue: core.Color = null;
+    var MutedValue: bool = false;
+
+    def Label(text: string) {
+        this.TextValue = text;
+    }
+
+    def SetText(text: string): Label {
+        this.TextValue = text;
+        return this;
+    }
+
+    def FontSize(s: number): Label {
+        this.SizeValue = s;
+        return this;
+    }
+
+    def Color(c: core.Color): Label {
+        this.ColorValue = c;
+        return this;
+    }
+
+    def Muted(v: bool = true): Label {
+        this.MutedValue = v;
+        return this;
+    }
+
+    override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
+        var sz = this.SizeValue;
+        if (sz <= 0) { sz = ctx.Theme.FontSize; }
+        var m = ctx.Font.MeasureText(this.TextValue, sz);
+        return core.Size(math.Ceil(m.Width), math.Ceil(m.Height));
+    }
+
+    override def Render(ctx: core.UiContext): void {
+        if (!this.VisibleValue) { return; }
+        var sz = this.SizeValue;
+        if (sz <= 0) { sz = ctx.Theme.FontSize; }
+        var col = this.ColorValue;
+        if (col == null) {
+            if (this.MutedValue) {
+                col = ctx.Theme.TextMuted;
+            } else {
+                col = ctx.Theme.Text;
+            }
+        }
+        ctx.Canvas.DrawText(ctx.Font, this.TextValue, this.Bounds.X, this.Bounds.Y, sz, col);
+    }
+}
+
+export class Divider extend core.Widget {
+    var Thickness: number = 1;
+    var ColorValue: core.Color = null;
+
+    def Divider(thickness: number = 1) {
+        this.Thickness = thickness;
+    }
+
+    override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
+        return core.Size(availW, this.Thickness);
+    }
+
+    override def Render(ctx: core.UiContext): void {
+        if (!this.VisibleValue) { return; }
+        var col = this.ColorValue;
+        if (col == null) { col = ctx.Theme.Border; }
+        ctx.Canvas.FillRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Thickness, col);
+    }
+}
+
+export class Button extend core.Widget {
+    var TextValue: string = "";
+    var PrimaryValue: bool = false;
+    var OnClickCallback: dynamic = null;
+    var Pressed: bool = false;
+    var PadX: number = 16;
+    var PadY: number = 8;
+
+    def Button(text: string, onClick: dynamic = null) {
+        this.TextValue = text;
+        this.OnClickCallback = onClick;
+        this.CursorShape = window.Window.Cursor.Pointer;
+    }
+
+    def Primary(v: bool = true): Button {
+        this.PrimaryValue = v;
+        return this;
+    }
+
+    def SetText(text: string): Button {
+        this.TextValue = text;
+        return this;
+    }
+
+    override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
+        var m = ctx.Font.MeasureText(this.TextValue, ctx.Theme.FontSize);
+        return core.Size(math.Ceil(m.Width) + this.PadX * 2, math.Ceil(m.Height) + this.PadY * 2);
+    }
+
+    override def Render(ctx: core.UiContext): void {
+        if (!this.VisibleValue) { return; }
+        var hovered = ctx.Hovered == this;
+        var bg = ctx.Theme.Surface;
+        var fg = ctx.Theme.Text;
+        if (this.PrimaryValue) {
+            bg = ctx.Theme.Accent;
+            fg = ctx.Theme.TextOnAccent;
+            if (this.Pressed && hovered) { bg = ctx.Theme.AccentActive; }
+            else if (hovered) { bg = ctx.Theme.AccentHover; }
+        } else {
+            if (this.Pressed && hovered) { bg = ctx.Theme.SurfaceActive; }
+            else if (hovered) { bg = ctx.Theme.SurfaceHover; }
+        }
+        if (!this.EnabledValue) {
+            bg = bg.WithAlpha(0.5);
+            fg = fg.WithAlpha(0.5);
+        }
+
+        ctx.Canvas.FillRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, ctx.Theme.Radius, bg);
+        if (!this.PrimaryValue) {
+            ctx.Canvas.StrokeRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, ctx.Theme.Radius, ctx.Theme.Border, 1);
+        }
+
+        var m = ctx.Font.MeasureText(this.TextValue, ctx.Theme.FontSize);
+        var tx = this.Bounds.X + (this.Bounds.Width - m.Width) * 0.5;
+        var ty = this.Bounds.Y + (this.Bounds.Height - m.Height) * 0.5;
+        ctx.Canvas.DrawText(ctx.Font, this.TextValue, tx, ty, ctx.Theme.FontSize, fg);
+    }
+
+    override def OnMouseDown(ctx: core.UiContext, ev: core.MouseInfo): bool {
+        if (!this.EnabledValue || ev.Button != 1) { return false; }
+        this.Pressed = true;
+        ctx.Captured = this;
+        ctx.SetFocus(null);
+        ctx.RequestRedraw();
+        return true;
+    }
+
+    override def OnMouseUp(ctx: core.UiContext, ev: core.MouseInfo): bool {
+        if (ev.Button != 1 || !this.Pressed) { return false; }
+        this.Pressed = false;
+        if (ctx.Captured == this) { ctx.Captured = null; }
+        ctx.RequestRedraw();
+        if (this.EnabledValue && this.Bounds.Contains(ev.X, ev.Y) && !(this.OnClickCallback is null)) {
+            vm.Invoke(this.OnClickCallback, []);
+        }
+        return true;
+    }
+}
+
+export class Checkbox extend core.Widget {
+    var TextValue: string = "";
+    var Checked: bool = false;
+    var OnChangeCallback: dynamic = null;
+    var BoxSize: number = 18;
+
+    def Checkbox(text: string, checked: bool = false, onChange: dynamic = null) {
+        this.TextValue = text;
+        this.Checked = checked;
+        this.OnChangeCallback = onChange;
+        this.CursorShape = window.Window.Cursor.Pointer;
+    }
+
+    override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
+        var m = ctx.Font.MeasureText(this.TextValue, ctx.Theme.FontSize);
+        var h = math.Max(this.BoxSize + 6, math.Ceil(m.Height) + 6);
+        return core.Size(this.BoxSize + 10 + math.Ceil(m.Width), h);
+    }
+
+    override def Render(ctx: core.UiContext): void {
+        if (!this.VisibleValue) { return; }
+        var bx = this.Bounds.X;
+        var by = this.Bounds.Y + (this.Bounds.Height - this.BoxSize) * 0.5;
+        var hovered = ctx.Hovered == this;
+
+        if (this.Checked) {
+            var fill = ctx.Theme.Accent;
+            if (hovered) { fill = ctx.Theme.AccentHover; }
+            ctx.Canvas.FillRoundedRect(bx, by, this.BoxSize, this.BoxSize, 4, fill);
+            // Checkmark drawn with two crisp lines
+            ctx.Canvas.DrawLine(bx + 4, by + 9.5, bx + 7.5, by + 13, ctx.Theme.TextOnAccent, 2);
+            ctx.Canvas.DrawLine(bx + 7.5, by + 13, bx + 14, by + 5.5, ctx.Theme.TextOnAccent, 2);
+        } else {
+            var bg = ctx.Theme.Surface;
+            if (hovered) { bg = ctx.Theme.SurfaceHover; }
+            ctx.Canvas.FillRoundedRect(bx, by, this.BoxSize, this.BoxSize, 4, bg);
+            ctx.Canvas.StrokeRoundedRect(bx, by, this.BoxSize, this.BoxSize, 4, ctx.Theme.Border, 1.5);
+        }
+
+        var m = ctx.Font.MeasureText(this.TextValue, ctx.Theme.FontSize);
+        var ty = this.Bounds.Y + (this.Bounds.Height - m.Height) * 0.5;
+        ctx.Canvas.DrawText(ctx.Font, this.TextValue, bx + this.BoxSize + 10, ty, ctx.Theme.FontSize, ctx.Theme.Text);
+    }
+
+    override def OnMouseDown(ctx: core.UiContext, ev: core.MouseInfo): bool {
+        if (!this.EnabledValue || ev.Button != 1) { return false; }
+        this.Checked = !this.Checked;
+        ctx.SetFocus(null);
+        ctx.RequestRedraw();
+        if (!(this.OnChangeCallback is null)) {
+            vm.Invoke(this.OnChangeCallback, [this.Checked]);
+        }
+        return true;
+    }
+}
+
+export class Slider extend core.Widget {
+    var MinValue: number = 0;
+    var MaxValue: number = 100;
+    var CurrentValue: number = 50;
+    var OnChangeCallback: dynamic = null;
+    var Dragging: bool = false;
+
+    def Slider(minVal: number, maxVal: number, value: number, onChange: dynamic = null) {
+        this.MinValue = minVal;
+        this.MaxValue = maxVal;
+        this.CurrentValue = math.Clamp(value, minVal, maxVal);
+        this.OnChangeCallback = onChange;
+        this.CursorShape = window.Window.Cursor.Pointer;
+    }
+
+    override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
+        return core.Size(math.Max(120, availW), 26);
+    }
+
+    def UpdateFromX(ctx: core.UiContext, mx: number): void {
+        var r = 8;
+        var trackX = this.Bounds.X + r;
+        var trackW = math.Max(1, this.Bounds.Width - r * 2);
+        var t = math.Clamp((mx - trackX) / trackW, 0, 1);
+        var next = this.MinValue + (this.MaxValue - this.MinValue) * t;
+        if (next != this.CurrentValue) {
+            this.CurrentValue = next;
+            ctx.RequestRedraw();
+            if (!(this.OnChangeCallback is null)) {
+                vm.Invoke(this.OnChangeCallback, [next]);
+            }
+        }
+    }
+
+    override def Render(ctx: core.UiContext): void {
+        if (!this.VisibleValue) { return; }
+        var r = 8;
+        var trackH = 6;
+        var trackX = this.Bounds.X + r;
+        var trackW = math.Max(1, this.Bounds.Width - r * 2);
+        var trackY = this.Bounds.Y + (this.Bounds.Height - trackH) * 0.5;
+        var span = this.MaxValue - this.MinValue;
+        var t = 0;
+        if (span > 0) { t = math.Clamp((this.CurrentValue - this.MinValue) / span, 0, 1); }
+
+        ctx.Canvas.FillRoundedRect(trackX, trackY, trackW, trackH, 3, ctx.Theme.Surface);
+        if (t > 0) {
+            ctx.Canvas.FillRoundedRect(trackX, trackY, trackW * t, trackH, 3, ctx.Theme.Accent);
+        }
+        var cx = trackX + trackW * t;
+        var cy = this.Bounds.Y + this.Bounds.Height * 0.5;
+        var thumbColor = ctx.Theme.TextOnAccent;
+        ctx.Canvas.FillCircle(cx, cy, r, thumbColor);
+        ctx.Canvas.StrokeCircle(cx, cy, r, ctx.Theme.Accent, 2);
+    }
+
+    override def OnMouseDown(ctx: core.UiContext, ev: core.MouseInfo): bool {
+        if (!this.EnabledValue || ev.Button != 1) { return false; }
+        this.Dragging = true;
+        ctx.Captured = this;
+        ctx.SetFocus(null);
+        this.UpdateFromX(ctx, ev.X);
+        return true;
+    }
+
+    override def OnMouseMove(ctx: core.UiContext, ev: core.MouseInfo): bool {
+        if (!this.Dragging) { return false; }
+        this.UpdateFromX(ctx, ev.X);
+        return true;
+    }
+
+    override def OnMouseUp(ctx: core.UiContext, ev: core.MouseInfo): bool {
+        if (!this.Dragging || ev.Button != 1) { return false; }
+        this.Dragging = false;
+        if (ctx.Captured == this) { ctx.Captured = null; }
+        ctx.RequestRedraw();
+        return true;
+    }
+}
+
+export class ProgressBar extend core.Widget {
+    var Ratio: number = 0;
+
+    def ProgressBar(ratio: number = 0) {
+        this.Ratio = math.Clamp(ratio, 0, 1);
+    }
+
+    def SetValue(ratio: number): ProgressBar {
+        this.Ratio = math.Clamp(ratio, 0, 1);
+        return this;
+    }
+
+    override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
+        return core.Size(math.Max(100, availW), 10);
+    }
+
+    override def Render(ctx: core.UiContext): void {
+        if (!this.VisibleValue) { return; }
+        var r = this.Bounds.Height * 0.5;
+        ctx.Canvas.FillRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, r, ctx.Theme.Surface);
+        var fillW = this.Bounds.Width * this.Ratio;
+        if (fillW > 0) {
+            ctx.Canvas.FillRoundedRect(this.Bounds.X, this.Bounds.Y, fillW, this.Bounds.Height, r, ctx.Theme.Accent);
+        }
+    }
+}
+
+export class TextInput extend core.Widget {
+    var TextValue: string = "";
+    var PlaceholderValue: string = "";
+    var OnChangeCallback: dynamic = null;
+    var OnSubmitCallback: dynamic = null;
+    var CaretByte: number = 0;
+    var ComposingText: string = "";
+    var PadX: number = 10;
+    var PadY: number = 8;
+
+    def TextInput(initial: string = "", onChange: dynamic = null) {
+        this.TextValue = initial;
+        this.CaretByte = initial.Length;
+        this.OnChangeCallback = onChange;
+        this.Focusable = true;
+        this.CursorShape = window.Window.Cursor.Text;
+    }
+
+    def Placeholder(p: string): TextInput {
+        this.PlaceholderValue = p;
+        return this;
+    }
+
+    def OnSubmit(cb: dynamic): TextInput {
+        this.OnSubmitCallback = cb;
+        return this;
+    }
+
+    def SetText(text: string): TextInput {
+        this.TextValue = text;
+        this.CaretByte = text.Length;
+        return this;
+    }
+
+    def NotifyChange(ctx: core.UiContext): void {
+        ctx.RequestRedraw();
+        if (!(this.OnChangeCallback is null)) {
+            vm.Invoke(this.OnChangeCallback, [this.TextValue]);
+        }
+    }
+
+    def UpdateImeArea(ctx: core.UiContext): void {
+        var prefix = this.TextValue.Substring(0, this.CaretByte);
+        var pm = ctx.Font.MeasureText(prefix, ctx.Theme.FontSize);
+        ctx.Window.SetTextInputArea(
+            math.Floor(this.Bounds.X + this.PadX),
+            math.Floor(this.Bounds.Y),
+            math.Max(1, math.Ceil(this.Bounds.Width - this.PadX * 2)),
+            math.Max(1, math.Ceil(this.Bounds.Height)),
+            math.Floor(pm.Width)
+        );
+    }
+
+    override def MeasureContent(ctx: core.UiContext, availW: number, availH: number): core.Size {
+        var m = ctx.Font.MeasureText("Ag", ctx.Theme.FontSize);
+        return core.Size(math.Max(160, availW), math.Ceil(m.Height) + this.PadY * 2);
+    }
+
+    override def Render(ctx: core.UiContext): void {
+        if (!this.VisibleValue) { return; }
+        var focused = ctx.Focused == this;
+        var border = ctx.Theme.Border;
+        var borderW = 1;
+        if (focused) {
+            border = ctx.Theme.BorderFocused;
+            borderW = 1.5;
+        }
+
+        ctx.Canvas.FillRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, ctx.Theme.Radius, ctx.Theme.Surface);
+        ctx.Canvas.StrokeRoundedRect(this.Bounds.X, this.Bounds.Y, this.Bounds.Width, this.Bounds.Height, ctx.Theme.Radius, border, borderW);
+
+        var innerX = this.Bounds.X + this.PadX;
+        var innerW = math.Max(1, this.Bounds.Width - this.PadX * 2);
+        ctx.Canvas.PushClip(innerX, this.Bounds.Y + 2, innerW, math.Max(1, this.Bounds.Height - 4));
+
+        var before = this.TextValue.Substring(0, this.CaretByte);
+        var after = this.TextValue.Substring(this.CaretByte, this.TextValue.Length - this.CaretByte);
+        var display = before + this.ComposingText + after;
+        var lineMetrics = ctx.Font.MeasureText("Ag", ctx.Theme.FontSize);
+        var ty = this.Bounds.Y + (this.Bounds.Height - lineMetrics.Height) * 0.5;
+
+        if (display.Length == 0 && !focused) {
+            ctx.Canvas.DrawText(ctx.Font, this.PlaceholderValue, innerX, ty, ctx.Theme.FontSize, ctx.Theme.TextMuted);
+        } else {
+            var beforeW = ctx.Font.MeasureText(before, ctx.Theme.FontSize).Width;
+            var compW = 0;
+            if (this.ComposingText.Length > 0) {
+                compW = ctx.Font.MeasureText(this.ComposingText, ctx.Theme.FontSize).Width;
+            }
+            var caretX = beforeW + compW;
+            var scrollX = 0;
+            if (caretX > innerW - 4) {
+                scrollX = caretX - (innerW - 4);
+            }
+            var drawX = innerX - scrollX;
+            ctx.Canvas.DrawText(ctx.Font, display, drawX, ty, ctx.Theme.FontSize, ctx.Theme.Text);
+
+            if (this.ComposingText.Length > 0) {
+                var uy = ty + lineMetrics.Height;
+                ctx.Canvas.DrawLine(drawX + beforeW, uy, drawX + beforeW + compW, uy, ctx.Theme.Accent, 1.5);
+            }
+            if (focused) {
+                ctx.Canvas.FillRect(drawX + caretX, ty, 1.5, lineMetrics.Height, ctx.Theme.Accent);
+            }
+        }
+        ctx.Canvas.PopClip();
+    }
+
+    override def OnFocusChanged(ctx: core.UiContext, focused: bool): void {
+        if (focused) {
+            ctx.Window.StartTextInput();
+            this.UpdateImeArea(ctx);
+        } else {
+            this.ComposingText = "";
+            ctx.Window.StopTextInput();
+        }
+        ctx.RequestRedraw();
+    }
+
+    override def OnMouseDown(ctx: core.UiContext, ev: core.MouseInfo): bool {
+        if (!this.EnabledValue || ev.Button != 1) { return false; }
+        ctx.SetFocus(this);
+        this.CaretByte = this.TextValue.Length;
+        this.UpdateImeArea(ctx);
+        ctx.RequestRedraw();
+        return true;
+    }
+
+    override def OnTextInput(ctx: core.UiContext, text: string): bool {
+        if (!this.EnabledValue) { return false; }
+        this.ComposingText = "";
+        var before = this.TextValue.Substring(0, this.CaretByte);
+        var after = this.TextValue.Substring(this.CaretByte, this.TextValue.Length - this.CaretByte);
+        this.TextValue = before + text + after;
+        this.CaretByte += text.Length;
+        this.UpdateImeArea(ctx);
+        this.NotifyChange(ctx);
+        return true;
+    }
+
+    override def OnTextEditing(ctx: core.UiContext, ev: core.TextEditInfo): bool {
+        if (!this.EnabledValue) { return false; }
+        this.ComposingText = ev.Text;
+        this.UpdateImeArea(ctx);
+        ctx.RequestRedraw();
+        return true;
+    }
+
+    override def OnKeyDown(ctx: core.UiContext, ev: core.KeyInfo): bool {
+        if (!this.EnabledValue) { return false; }
+        if (ev.Key == "Backspace") {
+            if (this.CaretByte > 0) {
+                var prev = core.Utf8.PrevCharOffset(this.TextValue, this.CaretByte);
+                var before = this.TextValue.Substring(0, prev);
+                var after = this.TextValue.Substring(this.CaretByte, this.TextValue.Length - this.CaretByte);
+                this.TextValue = before + after;
+                this.CaretByte = prev;
+                this.UpdateImeArea(ctx);
+                this.NotifyChange(ctx);
+            }
+            return true;
+        }
+        if (ev.Key == "Delete") {
+            if (this.CaretByte < this.TextValue.Length) {
+                var next = core.Utf8.NextCharOffset(this.TextValue, this.CaretByte);
+                var before = this.TextValue.Substring(0, this.CaretByte);
+                var after = this.TextValue.Substring(next, this.TextValue.Length - next);
+                this.TextValue = before + after;
+                this.NotifyChange(ctx);
+            }
+            return true;
+        }
+        if (ev.Key == "Left") {
+            this.CaretByte = core.Utf8.PrevCharOffset(this.TextValue, this.CaretByte);
+            this.UpdateImeArea(ctx);
+            ctx.RequestRedraw();
+            return true;
+        }
+        if (ev.Key == "Right") {
+            this.CaretByte = core.Utf8.NextCharOffset(this.TextValue, this.CaretByte);
+            this.UpdateImeArea(ctx);
+            ctx.RequestRedraw();
+            return true;
+        }
+        if (ev.Key == "Home") {
+            this.CaretByte = 0;
+            this.UpdateImeArea(ctx);
+            ctx.RequestRedraw();
+            return true;
+        }
+        if (ev.Key == "End") {
+            this.CaretByte = this.TextValue.Length;
+            this.UpdateImeArea(ctx);
+            ctx.RequestRedraw();
+            return true;
+        }
+        if (ev.Ctrl && (ev.Key == "V" || ev.Key == "v")) {
+            var clip = ctx.Window.GetClipboardText();
+            if (clip.Length > 0) {
+                clip = clip.Replace("\r", "").Replace("\n", " ");
+                var before = this.TextValue.Substring(0, this.CaretByte);
+                var after = this.TextValue.Substring(this.CaretByte, this.TextValue.Length - this.CaretByte);
+                this.TextValue = before + clip + after;
+                this.CaretByte += clip.Length;
+                this.UpdateImeArea(ctx);
+                this.NotifyChange(ctx);
+            }
+            return true;
+        }
+        if (ev.Ctrl && (ev.Key == "C" || ev.Key == "c")) {
+            ctx.Window.SetClipboardText(this.TextValue);
+            return true;
+        }
+        if (ev.Key == "Return" || ev.Key == "Keypad Enter") {
+            if (!(this.OnSubmitCallback is null)) {
+                vm.Invoke(this.OnSubmitCallback, [this.TextValue]);
+            }
+            return true;
+        }
+        return false;
+    }
+}

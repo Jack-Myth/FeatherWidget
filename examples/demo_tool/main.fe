@@ -1,0 +1,235 @@
+import math;
+import ui from "../../fw/ui.fe";
+import core from "../../fw/core.fe";
+import appmod from "../../fw/app.fe";
+import layout from "../../fw/layout.fe";
+import controls from "../../fw/controls.fe";
+
+class ToolState {
+    var DarkMode: bool = true;
+    var SelectedPath: string = "";
+    var Quality: number = 80;
+    var Overwrite: bool = false;
+    var KeepMetadata: bool = true;
+    var TaskCount: number = 0;
+
+    var MainWin: appmod.UiWindow = null;
+    var SettingsWin: appmod.UiWindow = null;
+
+    var PathInput: controls.TextInput = null;
+    var QualityLabel: controls.Label = null;
+    var Progress: controls.ProgressBar = null;
+    var StatusLabel: controls.Label = null;
+    var ThemeButton: controls.Button = null;
+    var LogStack: layout.Stack = null;
+    var LogScroll: layout.ScrollView = null;
+
+    def AppendLog(msg: string): void {
+        this.LogStack.Add(ui.Label(msg).FontSize(14));
+        if (this.MainWin != null) {
+            this.MainWin.RequestLayout();
+        }
+        this.LogScroll.ScrollToBottom();
+    }
+
+    def OpenSettingsWindow(app: appmod.App): void {
+        if (this.SettingsWin != null && this.SettingsWin.IsOpen()) {
+            this.AppendLog("[窗口] 设置窗口已经打开了");
+            return;
+        }
+        var state = this;
+        var win = ui.Window("偏好设置（独立子窗口）", 440, 320, null);
+        var content = ui.VStack([
+            ui.Label("多窗口同步演示").FontSize(18),
+            ui.Label("这是一个独立的系统窗口，与主窗口共享同一套 GPU 设备、字体和主题。").Muted(true).FontSize(13),
+            ui.Divider(),
+            ui.Checkbox("覆盖已有输出文件", state.Overwrite, @[state](checked: bool) {
+                state.Overwrite = checked;
+                var flag = "关";
+                if (checked) { flag = "开"; }
+                state.AppendLog("[设置窗] 覆盖输出 = " + flag);
+            }),
+            ui.Checkbox("保留元信息 (EXIF)", state.KeepMetadata, @[state](checked: bool) {
+                state.KeepMetadata = checked;
+                var flag = "关";
+                if (checked) { flag = "开"; }
+                state.AppendLog("[设置窗] 保留元信息 = " + flag);
+            }),
+            ui.HStack([
+                ui.Button("深色主题", @[app, state]() {
+                    state.DarkMode = true;
+                    app.SetTheme(ui.DarkTheme());
+                    state.ThemeButton.SetText("切换浅色主题");
+                    state.AppendLog("[设置窗] 已切换全部窗口为深色主题");
+                }),
+                ui.Button("浅色主题", @[app, state]() {
+                    state.DarkMode = false;
+                    app.SetTheme(ui.LightTheme());
+                    state.ThemeButton.SetText("切换深色主题");
+                    state.AppendLog("[设置窗] 已切换全部窗口为浅色主题");
+                })
+            ]).Gap(8),
+            ui.Spacer(),
+            ui.HStack([
+                ui.Spacer(),
+                ui.Button("关闭此窗口", @[win]() {
+                    win.Close();
+                }).Primary(true)
+            ])
+        ]).Gap(12).Padding(18);
+
+        win.SetContent(content);
+        win.OnClose(@[state]() {
+            state.SettingsWin = null;
+            state.AppendLog("[窗口] 已关闭偏好设置窗口");
+        });
+        this.SettingsWin = app.AddWindow(win);
+        this.AppendLog("[窗口] 已打开独立的偏好设置窗口");
+    }
+}
+
+def main() {
+    var app = ui.CreateApp();
+    var state = ToolState();
+    var mainWin = ui.Window("FeatherWidgets 小工具示例（多窗口）", 860, 620, null);
+    state.MainWin = mainWin;
+
+    state.PathInput = ui.TextInput("", @[state](v: string) {
+        state.SelectedPath = v;
+    }).Placeholder("输入路径、点击右侧浏览，或直接拖入文件到窗口...");
+
+    state.QualityLabel = ui.Label("压缩质量: 80%");
+    state.Progress = ui.ProgressBar(0.8);
+    state.StatusLabel = ui.Label("就绪（多窗口共享 Device，待机零 CPU 占用）").Muted(true).FontSize(13);
+
+    state.LogStack = ui.VStack([
+        ui.Label("欢迎使用 FeatherWidgets！试试点击右上角「偏好设置」打开独立子窗口。").Muted(true).FontSize(14)
+    ]).Gap(6);
+    state.LogScroll = ui.ScrollView(state.LogStack);
+
+    state.ThemeButton = ui.Button("切换浅色主题", @[app, state]() {
+        state.DarkMode = !state.DarkMode;
+        if (state.DarkMode) {
+            app.SetTheme(ui.DarkTheme());
+            state.ThemeButton.SetText("切换浅色主题");
+            state.AppendLog("[主题] 已切换到深色主题");
+        } else {
+            app.SetTheme(ui.LightTheme());
+            state.ThemeButton.SetText("切换深色主题");
+            state.AppendLog("[主题] 已切换到浅色主题");
+        }
+    });
+
+    var noteInput = ui.TextInput("", null).Placeholder("试试输入中文（支持 IME 候选框定位），按回车记入日志...");
+    noteInput.OnSubmit(@[state, noteInput](text: string) {
+        if (text.Length > 0) {
+            state.AppendLog("[备注] " + text);
+            noteInput.SetText("");
+            state.MainWin.RequestRedraw();
+        }
+    });
+
+    mainWin.OnDropFile(@[state](path: string, x: number, y: number) {
+        state.SelectedPath = path;
+        state.PathInput.SetText(path);
+        state.AppendLog("[拖入文件] " + path);
+    });
+
+    var header = ui.HStack([
+        ui.VStack([
+            ui.Label("FeatherWidgets 实用小工具模板").FontSize(22),
+            ui.Label("纯 Feather 多窗口（App + UiWindow）+ 两阶段布局 + render.Canvas2D").Muted(true).FontSize(13)
+        ]).Gap(4).Flex(1),
+        ui.Button("偏好设置...", @[app, state]() {
+            state.OpenSettingsWindow(app);
+        }).AlignSelf(core.Align.Center),
+        state.ThemeButton.AlignSelf(core.Align.Center)
+    ]).Gap(10);
+
+    var pathPanel = ui.Panel(
+        ui.VStack([
+            ui.Label("目标文件 / 目录").FontSize(15),
+            ui.HStack([
+                state.PathInput.Flex(1),
+                ui.Button("选择文件", @[mainWin, state]() {
+                    mainWin.OpenFileDialog([{ Name: "所有文件", Pattern: "*" }], "", false, @[state](paths: Array<string>, err: string) {
+                        if (err.Length > 0) {
+                            state.AppendLog("[错误] " + err);
+                        } else if (paths.Length > 0) {
+                            state.SelectedPath = paths[0];
+                            state.PathInput.SetText(paths[0]);
+                            state.AppendLog("[选择文件] " + paths[0]);
+                        }
+                    });
+                }),
+                ui.Button("选择目录", @[mainWin, state]() {
+                    mainWin.OpenFolderDialog("", false, @[state](paths: Array<string>, err: string) {
+                        if (err.Length > 0) {
+                            state.AppendLog("[错误] " + err);
+                        } else if (paths.Length > 0) {
+                            state.SelectedPath = paths[0];
+                            state.PathInput.SetText(paths[0]);
+                            state.AppendLog("[选择目录] " + paths[0]);
+                        }
+                    });
+                })
+            ]).Gap(8)
+        ]).Gap(8)
+    ).Padding(14);
+
+    var optionsPanel = ui.Panel(
+        ui.VStack([
+            ui.HStack([
+                state.QualityLabel.Flex(1),
+                ui.Label("拖动滑块实时联动进度条").Muted(true).FontSize(13)
+            ]),
+            ui.Slider(0, 100, 80, @[mainWin, state](v: number) {
+                var pct = math.Round(v);
+                state.Quality = pct;
+                state.QualityLabel.SetText("压缩质量: " + (pct as string) + "%");
+                state.Progress.SetValue(pct / 100);
+                mainWin.RequestRedraw();
+            }),
+            state.Progress,
+            noteInput
+        ]).Gap(10)
+    ).Padding(14);
+
+    var logPanel = ui.Panel(
+        ui.VStack([
+            ui.HStack([
+                ui.Label("运行日志").FontSize(15).Flex(1),
+                ui.Button("清空", @[state]() {
+                    state.LogStack.ClearChildren();
+                    state.AppendLog("[系统] 日志已清空");
+                })
+            ]).CrossAlign(core.Align.Center),
+            ui.Divider(),
+            state.LogScroll.Flex(1)
+        ]).Gap(8)
+    ).Padding(14).Flex(1);
+
+    var footer = ui.HStack([
+        state.StatusLabel.Flex(1).AlignSelf(core.Align.Center),
+        ui.Button("执行模拟任务", @[state]() {
+            state.TaskCount += 1;
+            var target = state.SelectedPath;
+            if (target.Length == 0) { target = "(未指定路径)"; }
+            state.StatusLabel.SetText("已完成模拟任务 #" + (state.TaskCount as string));
+            state.AppendLog("[执行 #" + (state.TaskCount as string) + "] 目标=" + target + " 质量=" + (state.Quality as string) + "%");
+        }).Primary(true)
+    ]).Gap(12);
+
+    mainWin.SetContent(
+        ui.VStack([
+            header,
+            pathPanel,
+            optionsPanel,
+            logPanel,
+            footer
+        ]).Gap(12).Padding(18)
+    );
+
+    app.AddWindow(mainWin);
+    app.Run();
+}
